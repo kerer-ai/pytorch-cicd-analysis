@@ -1,6 +1,6 @@
 name: Trigger Ascend Nightly upstream-release A5 & A3
 
-# Scheduled trigger for two Ascend/pytorch "upstream torch release"
+# Daily FALLBACK (兜底) trigger for two Ascend/pytorch "upstream torch release"
 # nightlies on ci-test (torch 2.15.0 release wheels as of 2026-11):
 #   - nightly-upstream-release-a5.yml (A5 / x86_64, release wheels)
 #   - nightly-upstream-release-a3.yml (A3 / aarch64, release wheels)
@@ -12,15 +12,24 @@ name: Trigger Ascend Nightly upstream-release A5 & A3
 # names)"). After such renames the GitHub API keeps the stale old-name
 # workflow record; dispatching the old name fails with a misleading HTTP
 # 422 "Workflow does not have 'workflow_dispatch' trigger".
+#
+# Fallback policy (2026-12-02): the primary daily schedule now lives in the
+# nightly-gov platform's in-process scheduler (direct GitHub API dispatch;
+# GitHub-hosted cron measured ~5h late + whole-day drops in Beijing
+# evenings). This workflow only acts as a same-day backstop: at each tick,
+# if the workflow already has ANY run record today (Beijing calendar day,
+# any status — queued/in_progress/success/failure/cancelled), exit without
+# dispatching. Only when the whole day has no run at all (primary scheduler
+# missed the day AND upstream's own schedule didn't fire) does it dispatch
+# via the original guard logic.
 # Note: upstream-release-a3 also keeps its own upstream schedule (UTC
-# 18:00 = Beijing 02:00); this trigger fires at Beijing 19:50 daily for a
-# second run, and the active-run guard below skips dispatch when the
-# upstream schedule already has a run in flight.
+# 18:00 = Beijing 02:00), which usually already counts as "today's record"
+# by the time this trigger fires; a5 has no schedule of its own.
 #
 # Schedule: daily 19:50 Beijing = UTC 11:50. Minute stays off :00/:30
 # because GitHub drops/delays on-the-hour/half-hour scheduled runs under
 # load (see monitor-trigger-pr-ci.yml); a dropped tick here means a missed
-# trigger. UTC 11:50 lands before US business hours, same window that
+# fallback. UTC 11:50 lands before US business hours, same window that
 # trigger-ascend-nightly-main-full.yml (UTC 13:20) left and this slot
 # uses to reduce (not eliminate) schedule queue backlog.
 
@@ -37,14 +46,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Trigger Ascend/pytorch nightly-upstream-release a5 & a3
+      - name: Trigger Ascend/pytorch nightly-upstream-release a5 & a3 (fallback)
         env:
           GH_TOKEN: ${{ secrets.ASCEND_PAT }}
         run: |
           set -euo pipefail
           FAILURES=""
           for wf in nightly-upstream-release-a5.yml nightly-upstream-release-a3.yml; do
-            # Guard: skip if this upstream workflow is already running/queued
+            # 兜底判定：当天（北京时间自然日）已有任意执行记录（任意状态）则不触发。
+            # 北京当日 00:00 = UTC 前一日 16:00；createdAt 与 SINCE 均为 "...Z" UTC
+            # 字符串，字典序即时间序。-L 50 对至多每日 2-3 个 run 的 nightly 足够覆盖。
+            BJ_MIDNIGHT=$(TZ=Asia/Shanghai date -d 'today 00:00' +%s)
+            SINCE_UTC=$(date -u -d "@$BJ_MIDNIGHT" +%Y-%m-%dT%H:%M:%SZ)
+            TODAY_COUNT=$(gh run list --workflow="$wf" --repo Ascend/pytorch -L 50 \
+              --json createdAt --jq "[.[] | select(.createdAt >= \"$SINCE_UTC\")] | length")
+            if [ "$TODAY_COUNT" -gt 0 ]; then
+              echo "### $wf: skipped (fallback; ${TODAY_COUNT} run(s) already today Beijing-time since $SINCE_UTC)" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            # 全天无记录 → 按原守卫逻辑触发：跳过正在运行/排队的 run（如昨日跨天仍在跑）
             ACTIVE=$(gh run list --workflow="$wf" --repo Ascend/pytorch \
               --status in_progress --json databaseId --jq 'length')
             QUEUED=$(gh run list --workflow="$wf" --repo Ascend/pytorch \
@@ -58,7 +80,7 @@ jobs:
             if gh workflow run "$wf" --repo Ascend/pytorch --ref ci-test; then
               sleep 15 # let the dispatched run register before listing it
               {
-                echo "### $wf: triggered"
+                echo "### $wf: triggered (fallback; no runs today Beijing-time)"
                 gh run list --workflow="$wf" --repo Ascend/pytorch \
                   --event workflow_dispatch -L 1 \
                   --json url,createdAt,databaseId
