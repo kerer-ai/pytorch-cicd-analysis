@@ -12,10 +12,21 @@ name: Trigger Ascend Nightly main-full A3 & A5
 # keeps the stale old-name workflow record; dispatching the old name fails
 # with a misleading HTTP 422 "Workflow does not have 'workflow_dispatch'
 # trigger".
-# Note: nightly-main-full-a3 also keeps its own upstream schedule (UTC
-# 17:00 = Beijing 01:00); this trigger fires at Beijing 21:20 on
-# Tue/Thu/Sat for a second run, and the active-run guard below skips
-# dispatch when the upstream schedule already has a run in flight.
+#
+# Same-day policy (2026-12-04, mirrors trigger-ascend-nightly-upstream-
+# release.yml): before dispatching, check whether the workflow already has
+# ANY run today (Beijing calendar day, any status — queued/in_progress/
+# success/failure/cancelled); if so, consider the day already triggered and
+# skip. Only when the whole day has no run does it dispatch via the
+# original guard logic (skip in-flight runs started yesterday that crossed
+# midnight).
+# Note: nightly-main-full-a3 keeps its own upstream schedule (UTC 17:00 =
+# Beijing 01:00), so by this trigger's 21:20 tick a3 usually already has
+# today's record — the old "second run of the day" behavior is gone; this
+# tick only backstops a3 when its own schedule dropped the day.
+# nightly-main-full-a5 has no schedule of its own: this trigger remains
+# a5's only schedule, and the same-day check also dedupes against manual
+# or push-triggered runs earlier in the day.
 #
 # Schedule: Tue/Thu/Sat 21:20 Beijing = UTC 13:20. Minute stays off :00/:30
 # because GitHub drops/delays on-the-hour/half-hour scheduled runs under
@@ -44,7 +55,22 @@ jobs:
           set -euo pipefail
           FAILURES=""
           for wf in nightly-main-full-a3.yml nightly-main-full-a5.yml; do
-            # Guard: skip if this upstream workflow is already running/queued
+            # 当天判定：当天（北京时间自然日）已有任意执行记录（任意状态：排队/
+            # 执行中/成功/失败/取消）则视为当天已触发，不再触发。
+            # 北京当日 00:00 = UTC 前一日 16:00；createdAt 与 SINCE_UTC 均为 "...Z"
+            # UTC 字符串，字典序即时间序。-L 50 对至多每日 2-3 个 run 的 nightly
+            # 足够覆盖。
+            BJ_MIDNIGHT=$(TZ=Asia/Shanghai date -d 'today 00:00' +%s)
+            SINCE_UTC=$(date -u -d "@$BJ_MIDNIGHT" +%Y-%m-%dT%H:%M:%SZ)
+            TODAY_COUNT=$(gh run list --workflow="$wf" --repo Ascend/pytorch -L 50 \
+              --json createdAt --jq "[.[] | select(.createdAt >= \"$SINCE_UTC\")] | length")
+            if [ "$TODAY_COUNT" -gt 0 ]; then
+              echo "### $wf: skipped (${TODAY_COUNT} run(s) already today Beijing-time since $SINCE_UTC)" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            # 当天无记录 → 按原守卫逻辑触发：跳过正在运行/排队的 run（如昨日跨天仍在跑）
             ACTIVE=$(gh run list --workflow="$wf" --repo Ascend/pytorch \
               --status in_progress --json databaseId --jq 'length')
             QUEUED=$(gh run list --workflow="$wf" --repo Ascend/pytorch \
@@ -58,7 +84,7 @@ jobs:
             if gh workflow run "$wf" --repo Ascend/pytorch --ref ci-test; then
               sleep 15 # let the dispatched run register before listing it
               {
-                echo "### $wf: triggered"
+                echo "### $wf: triggered (no runs today Beijing-time)"
                 gh run list --workflow="$wf" --repo Ascend/pytorch \
                   --event workflow_dispatch -L 1 \
                   --json url,createdAt,databaseId

@@ -11,6 +11,15 @@ name: Trigger Ascend Nightly main-label-a3
 # main-line names"). After such renames the GitHub API keeps the stale
 # old-name workflow record; dispatching the old name fails with a
 # misleading HTTP 422 "Workflow does not have 'workflow_dispatch' trigger".
+#
+# Same-day policy (2026-12-04, mirrors trigger-ascend-nightly-upstream-
+# release.yml): before dispatching, check whether the workflow already has
+# ANY run today (Beijing calendar day, any status — queued/in_progress/
+# success/failure/cancelled); if so, consider the day already triggered
+# and skip. Only when the whole day has no run does it dispatch via the
+# original guard logic (skip in-flight runs started yesterday that crossed
+# midnight). This also dedupes against manual or push-triggered runs
+# earlier in the day, so the nightly fires at most once per Beijing day.
 
 on:
   schedule:
@@ -23,32 +32,55 @@ permissions:
 jobs:
   trigger:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Check upstream nightly status (guard)
-        env:
-          GH_TOKEN: ${{ secrets.ASCEND_PAT }}
-        run: |
-          set -euo pipefail
-          ACTIVE=$(gh run list --workflow=nightly-main-label-a3.yml --repo Ascend/pytorch \
-            --status in_progress --json databaseId --jq 'length')
-          QUEUED=$(gh run list --workflow=nightly-main-label-a3.yml --repo Ascend/pytorch \
-            --status queued --json databaseId --jq 'length')
-          if [ "$((ACTIVE + QUEUED))" -gt 0 ]; then
-            echo "Skipped: upstream nightly-main-label-a3 already active (${ACTIVE} running, ${QUEUED} queued)" \
-              | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "SKIP=true" >> "$GITHUB_ENV"
-          fi
-
       - name: Trigger Ascend/pytorch nightly-main-label-a3
-        if: env.SKIP != 'true'
         env:
           GH_TOKEN: ${{ secrets.ASCEND_PAT }}
         run: |
           set -euo pipefail
-          gh workflow run nightly-main-label-a3.yml --repo Ascend/pytorch --ref ci-test
-          sleep 15
-          echo "### Triggered upstream run" >> "$GITHUB_STEP_SUMMARY"
-          gh run list --workflow=nightly-main-label-a3.yml --repo Ascend/pytorch \
-            --event workflow_dispatch -L 1 \
-            --json url,createdAt,databaseId \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+          FAILURES=""
+          for wf in nightly-main-label-a3.yml; do
+            # 当天判定：当天（北京时间自然日）已有任意执行记录（任意状态：排队/
+            # 执行中/成功/失败/取消）则视为当天已触发，不再触发。
+            # 北京当日 00:00 = UTC 前一日 16:00；createdAt 与 SINCE_UTC 均为 "...Z"
+            # UTC 字符串，字典序即时间序。-L 50 对至多每日 2-3 个 run 的 nightly
+            # 足够覆盖。
+            BJ_MIDNIGHT=$(TZ=Asia/Shanghai date -d 'today 00:00' +%s)
+            SINCE_UTC=$(date -u -d "@$BJ_MIDNIGHT" +%Y-%m-%dT%H:%M:%SZ)
+            TODAY_COUNT=$(gh run list --workflow="$wf" --repo Ascend/pytorch -L 50 \
+              --json createdAt --jq "[.[] | select(.createdAt >= \"$SINCE_UTC\")] | length")
+            if [ "$TODAY_COUNT" -gt 0 ]; then
+              echo "### $wf: skipped (${TODAY_COUNT} run(s) already today Beijing-time since $SINCE_UTC)" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            # 当天无记录 → 按原守卫逻辑触发：跳过正在运行/排队的 run（如昨日跨天仍在跑）
+            ACTIVE=$(gh run list --workflow="$wf" --repo Ascend/pytorch \
+              --status in_progress --json databaseId --jq 'length')
+            QUEUED=$(gh run list --workflow="$wf" --repo Ascend/pytorch \
+              --status queued --json databaseId --jq 'length')
+            if [ "$((ACTIVE + QUEUED))" -gt 0 ]; then
+              echo "### $wf: skipped (already active: ${ACTIVE} running, ${QUEUED} queued)" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            if gh workflow run "$wf" --repo Ascend/pytorch --ref ci-test; then
+              sleep 15 # let the dispatched run register before listing it
+              {
+                echo "### $wf: triggered (no runs today Beijing-time)"
+                gh run list --workflow="$wf" --repo Ascend/pytorch \
+                  --event workflow_dispatch -L 1 \
+                  --json url,createdAt,databaseId
+              } | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::failed to trigger $wf"
+              FAILURES="$FAILURES $wf"
+            fi
+          done
+          if [ -n "$FAILURES" ]; then
+            echo "::error::trigger failed for:$FAILURES"
+            exit 1
+          fi
