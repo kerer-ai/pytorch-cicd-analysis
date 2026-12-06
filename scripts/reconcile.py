@@ -198,13 +198,20 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out) -> dict:
             "skipped_removes": skipped_removes, "patch_bytes": len(text)}
 
 
+def _window_text(windows) -> str:
+    if not windows or not sum(windows.values()):
+        return "无可用 run（跳过加入线）"
+    return " / ".join(f"{p}:{windows[p]}" for p in sorted(windows))
+
+
 def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
-                      patch_info=None, join_runs=0, patrol_runs=0):
+                      patch_info=None, join_windows=None, patrol_runs=0):
     lines = [
         "## 黑名单自动对账候选", "",
         f"- 黑名单全集 U（上游 conf 运行时构建）: {u_size}",
-        f"- 加入线窗口（上游最近 {bc.RECENT_RUNS} 次全量 run）: {join_runs} 轮，"
-        f"阈值连续 failed≥{bc.ADD_THRESHOLD}",
+        f"- 加入线窗口（{bc.RUN_LOOKBACK_DAYS} 天内最多 {bc.RECENT_RUNS} 次全量 run）: "
+        f"{_window_text(join_windows)}，"
+        f"阈值连续 failed≥{bc.ADD_THRESHOLD}（不足时按实际轮次）",
         f"- 删减线（本次触发的 blacklist-test）: {patrol_runs} 轮，"
         f"阈值本次通过（REMOVE_THRESHOLD={bc.REMOVE_THRESHOLD}）",
         f"- add: {len(add)}", f"- remove: {len(remove)}",
@@ -283,6 +290,12 @@ def main() -> None:
     parsed = payload["cases"]
     join_runs = len({c.get("run_id", 0) for c in parsed
                      if c.get("source", "full") == "full"})
+    join_windows: dict = {}
+    for c in parsed:
+        if c.get("source", "full") == "full":
+            join_windows.setdefault(c.get("platform", ""), set()).add(
+                c.get("run_id", 0))
+    join_windows = {p: len(v) for p, v in join_windows.items()}
     patrol_runs = len({c.get("run_id", 0) for c in parsed
                        if c.get("source") == "patrol"})
     records = (judge.build_join_records(parsed, index)
@@ -313,7 +326,7 @@ def main() -> None:
     with open(os.path.join(a.out, "audit_preview.json"), "w", encoding="utf-8") as f:
         json.dump(audit_preview, f, ensure_ascii=False, indent=2)
     _write_summary_md(add, remove, moved, pending, annotated, u_size, a.out, patch_info,
-                      join_runs, patrol_runs)
+                      join_windows, patrol_runs)
 
     print(f"[ANALYZE] U={u_size} join_runs={join_runs} patrol_runs={patrol_runs} "
           f"add={len(add)} "

@@ -3,7 +3,7 @@
 
 - judge_add(parsed, index, type_a_entries, records) -> (add, pending, annotated)
   加入准入（§6.1）：failed 且 ∉U 且有 log，且在「上游最近 RECENT_RUNS 次全量 run」
-  中连续 failed ≥ ADD_THRESHOLD。分类以 conf/error_routing.json 为主判定：
+  中连续 failed ≥ ADD_THRESHOLD；可用轮次不足 2 时按实际轮次降级（至少 1 次）。分类以 conf/error_routing.json 为主判定：
   按目标文件分组的报错路由（hardware：double/complex、contiguous、8 维；dtype：ops、
   dtype 缺失、CANN 约束；temporary：disabled_api_aten.json 命中的未支持 API/ATen，
   追加到指定 issue 分组）。上游已有分组仅用于同文件去重与异文件冲突校验；
@@ -138,6 +138,13 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
     thresholds = thresholds or bc.THRESHOLDS
     series = _series_map(records, "full")
 
+    # 各平台本次实际可用的全量 run 轮次：上游制品最多凑 2 次，不足时按实际
+    # 轮次降级（1 轮则连续 failed 1 次即可），但不会低于 1。
+    windows: dict = {}
+    for c in parsed_cases:
+        if c.get("source", "full") == "full":
+            windows.setdefault(c.get("platform", ""), set()).add(c.get("run_id", 0))
+
     # 每个 (nodeid, platform) 只取最近一次 failed 用例的日志做分类
     latest = {}
     for c in parsed_cases:
@@ -186,7 +193,9 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
             continue
         cf, _ = bc.consecutive_tail(
             _statuses(series.get((nid, platform), [])), "failed")
-        if cf < thresholds.get(rule.category, bc.ADD_THRESHOLD):
+        need = min(thresholds.get(rule.category, bc.ADD_THRESHOLD),
+                   max(1, len(windows.get(platform, ()))))
+        if cf < need:
             continue
         if nid in added_nids:
             continue

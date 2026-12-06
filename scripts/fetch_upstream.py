@@ -246,7 +246,7 @@ def recent_runs(repo: str, workflow: str, limit: int, branch: str = "") -> list:
 
 def fetch_recent(repo: str, workflow: str, artifact: str, out_dir: str,
                  limit: int, member: str = "", branch: str = "",
-                 download_all: bool = False) -> None:
+                 download_all: bool = False, allow_short: bool = False) -> None:
     """下载最近 limit 次「可用」run 的制品，每次落到 out_dir/<run_id>/ 并写 run.json。
 
     run.json 记录 run_id 与 created_at，供解析层按真实时间排序构成状态序列。
@@ -292,6 +292,13 @@ def fetch_recent(repo: str, workflow: str, artifact: str, out_dir: str,
             json.dump(r, f, ensure_ascii=False, indent=2)
             f.write("\n")
         picked.append(r)
+    if len(picked) < limit:
+        msg = (f"only {len(picked)} usable run(s) of {workflow} within "
+               f"{bc.RUN_LOOKBACK_DAYS}d (need {limit})")
+        if not allow_short:
+            raise SystemExit(msg)
+        print("warning: " + msg
+              + ("; 加入线将跳过" if not picked else "; 按可用轮次降级"))
     if len(picked) < limit:
         raise SystemExit(
             f"only {len(picked)} usable run(s) of {workflow} with artifact "
@@ -382,6 +389,8 @@ def main() -> None:
                    help="拉取上游黑名单 conf 原始 JSON 到 --out-dir（运行时数据源）")
     p.add_argument("--recent", type=int, default=0,
                    help="下载最近 N 次成功的 run，每次落 --out-dir/<run_id>/（含 run.json）")
+    p.add_argument("--allow-short", action="store_true",
+                   help="可用 run 不足 --recent 时降级使用；0 次则跳过加入线且不报错")
     p.add_argument("--single-run", action="store_true",
                    help="配合 --run-id：只取该 run，落 --out-dir/<run_id>/ 并写 run.json（缺失即失败）")
     p.add_argument("--branch", default="",
@@ -415,7 +424,7 @@ def main() -> None:
         return
     if a.recent:
         fetch_recent(a.repo, a.workflow, a.artifact, a.out_dir, a.recent,
-                     a.artifact_member, a.branch, a.download_all)
+                     a.artifact_member, a.branch, a.download_all, a.allow_short)
         return
 
     run_id = a.run_id or find_run(a.repo, a.workflow)
