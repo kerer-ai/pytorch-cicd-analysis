@@ -2,8 +2,8 @@
 """判定器（方案 §6）：加入准入 / 删减准出判定。
 
 - judge_add(parsed, index, type_a_entries, records) -> (add, pending, annotated)
-  加入准入（§6.1）：failed 且 ∉U 且有 log，且在「上游最近 RECENT_RUNS 次全量 run」
-  中连续 failed ≥ ADD_THRESHOLD；可用轮次不足 2 时按实际轮次降级（至少 1 次）。分类以 conf/error_routing.json 为主判定：
+  加入准入（§6.1）：failed 且 ∉U 且有 log，且 7 天内最近一次全量 run 为 failed
+  （阈值 ADD_THRESHOLD，按实际可用轮次自适应，至少 1 次）。分类以 conf/error_routing.json 为主判定：
   按目标文件分组的报错路由（hardware：double/complex、contiguous、8 维；dtype：ops、
   dtype 缺失、CANN 约束；temporary：disabled_api_aten.json 命中的未支持 API/ATen，
   追加到指定 issue 分组）。上游已有分组仅用于同文件去重与异文件冲突校验；
@@ -138,8 +138,7 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
     thresholds = thresholds or bc.THRESHOLDS
     series = _series_map(records, "full")
 
-    # 各平台本次实际可用的全量 run 轮次：上游制品最多凑 2 次，不足时按实际
-    # 轮次降级（1 轮则连续 failed 1 次即可），但不会低于 1。
+    # 各平台本次实际可用的全量 run 轮次：窗口不足时按实际轮次判定（至少 1）
     windows: dict = {}
     for c in parsed_cases:
         if c.get("source", "full") == "full":

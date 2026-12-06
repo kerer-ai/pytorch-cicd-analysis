@@ -254,8 +254,15 @@ def fetch_recent(repo: str, workflow: str, artifact: str, out_dir: str,
     分片类别不全或只传了部分文件；这类 run 重试一次（防网络抖动）后仍不完整
     则跳过，从更早的成功 run 补足 limit 个，避免用残缺数据判定。
     候选 run 只取 RUN_LOOKBACK_DAYS 天内的（与上游制品保留期一致）。
+    allow_short=True 时无可用 run 也只告警并返回，让流程继续走删减线。
     """
-    candidates = recent_runs(repo, workflow, max(limit * 6, 15), branch)
+    try:
+        candidates = recent_runs(repo, workflow, max(limit * 6, 15), branch)
+    except SystemExit as exc:
+        if not allow_short:
+            raise
+        print(f"warning: {exc}; 跳过该平台的加入线")
+        return
     picked = []
     for r in reversed(candidates):  # 从新到旧
         if len(picked) >= limit:

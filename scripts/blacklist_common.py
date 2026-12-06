@@ -29,11 +29,10 @@ CATEGORY_DEVICE = "device not supported"    # DT_DOUBLE/DT_COMPLEX 硬件不支�
 CATEGORY_CANN = "cann not supported"        # contiguous / 维度等 CANN 限制
 CATEGORY_TEMP = "temporarily skipped"       # 临时跳过
 
-# 加入线：单次运行即拉取上游最近 RECENT_RUNS 次全量 run 构成序列。
-# 上游 test-reports 制品仅保留 7 天（upload-artifact retention-days: 7），
-# 7 天内通常只有 2 次可用全量 run，因此窗口取 2：连续 failed 2 次即准入，
-# 既避免单次抖动的偶发失败，也不要求不可得的第 3 次。
-RECENT_RUNS = 2
+# 加入线：上游 test-reports 制品仅保留 7 天，且最近常只有 1 次可用全量 run，
+# 因此窗口取 1：7 天内最近一次 run failed 即准入。nightly 自身带重试，
+# 单次通过即可信，不再要求跨轮累积。
+RECENT_RUNS = 1
 ADD_THRESHOLD = RECENT_RUNS
 # 上游制品保留期，run 查找只在该时间窗内进行（更早的制品已过期）。
 RUN_LOOKBACK_DAYS = 7
