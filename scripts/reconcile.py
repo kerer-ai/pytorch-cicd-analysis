@@ -16,9 +16,8 @@
      （针对上游 ci-test 分支路径的 unified diff，空变更时为空文件）。
 
 补丁由人工在上游仓库根目录 `git apply -p1 <patch>` 应用；本仓库不写黑名单本身。
-类型 A/B/C 文件经 serialize/roundtrip 保证最小 diff；a3a5_log_diff 的分组是
-「a3 与 a5 日志不一致」的组合，新增无法可靠定位分组，不自动改写，其 remove
-候选记入 skipped_removes 交人工。
+类型 A/B/C 文件经 serialize/roundtrip 保证最小 diff；running_skiped 是
+nodeid -> reason 字典，不自动改写，其 remove 候选记入 skipped_removes 交人工。
 """
 from __future__ import annotations
 
@@ -117,9 +116,8 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out) -> dict:
     new_groups = 0
     skipped_removes = []
     for filename in sorted(set(adds_by) | set(removes_by)):
-        if filename in bc.INDEX_ONLY_FILES or filename == bc.FILE_RUNNING_SKIPED:
-            # a3a5 的分组是 a3/a5 日志组合；running_skiped 是 nodeid -> reason 字典，
-            # 两者补丁改写易改错结构，交人工
+        if filename == bc.FILE_RUNNING_SKIPED:
+            # running_skiped 是 nodeid -> reason 字典，补丁改写易改错结构，交人工
             skipped_removes.extend(r["nodeid"] for r in removes_by.get(filename, []))
             continue
         path = os.path.join(conf_dir, filename)
@@ -177,7 +175,7 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
         if patch_info["skipped_adds"]:
             lines.append(f"- 未能定位 log 分组、需人工处理: {len(patch_info['skipped_adds'])}")
         if patch_info.get("skipped_removes"):
-            lines.append(f"- 位于 a3a5_log_diff、补丁未自动改写、需人工处理: "
+            lines.append(f"- 位于 running_skiped、补丁未自动改写、需人工处理: "
                          f"{len(patch_info['skipped_removes'])}")
         lines += ["", "本仓库不落盘黑名单；补丁请在上游仓库根目录 `git apply -p1 <patch>` 应用。", ""]
     else:

@@ -60,18 +60,14 @@ ISSUE_BY_CATEGORY = {
 # ---------------------------------------------------------------------------
 FILE_DTYPE = "dtype_unsupported_testcases.json"      # 类型 A
 FILE_HARDWARE = "hardware_unsupported_testcases.json"  # 类型 A
-FILE_A3A5 = "a3a5_log_diff_testcases.json"            # 类型 A 变体（log 为字符串数组）
 FILE_TEMP = "temporary_skiped_grouped.json"           # 类型 B
 FILE_PLATFORM = "platform_passed_diff.json"           # 类型 C
 FILE_RUNNING_SKIPED = "running_skiped_testcases.json"  # 类型 D（nodeid -> {reason}）
 
 # 参与日志匹配与补丁改写的类型 A 文件。
 TYPE_A_FILES = (FILE_DTYPE, FILE_HARDWARE)
-# a3a5_log_diff 每个分组是「a3 与 a5 观测日志不一致」的组合，新增时无法可靠
-# 定位分组，因此只参与「U + 索引」（可被 remove 命中，但补丁不自动改写）。
-# running_skiped 为 nodeid -> {reason} 的字典，同样只参与 U + 索引，改写交人工。
-INDEX_ONLY_FILES = (FILE_A3A5,)
-ALL_FILES = (FILE_DTYPE, FILE_HARDWARE, FILE_A3A5, FILE_TEMP, FILE_PLATFORM,
+# running_skiped 为 nodeid -> {reason} 的字典，只参与 U + 索引，改写交人工。
+ALL_FILES = (FILE_DTYPE, FILE_HARDWARE, FILE_TEMP, FILE_PLATFORM,
              FILE_RUNNING_SKIPED)
 
 # ---------------------------------------------------------------------------
@@ -223,18 +219,8 @@ def roundtrip_check_type_a(config_dir: str) -> None:
 # ---------------------------------------------------------------------------
 # 全集 U 与索引（§7 collect_nodeids / 一致性校验）
 # ---------------------------------------------------------------------------
-def load_extra_entries(config_dir: str) -> List[Tuple[str, List[dict]]]:
-    """加载仅参与 U/索引的类型 A 变体文件（a3a5_log_diff_testcases.json）。"""
-    out: List[Tuple[str, List[dict]]] = []
-    for filename in INDEX_ONLY_FILES:
-        path = os.path.join(config_dir, filename)
-        if os.path.exists(path):
-            out.append((filename, load_json(path)))
-    return out
-
-
 def collect_nodeids(config_dir: str) -> set:
-    """生成全集 U：类型 A（含 a3a5 变体）nodeids + 类型 B nodes + 类型 C passed_a3/a5 + running_skiped。"""
+    """生成全集 U：类型 A nodeids + 类型 B nodes + 类型 C passed_a3/a5 + running_skiped。"""
     nodeids: set = set()
     cfg_dir = config_dir
     for filename in ALL_FILES:
@@ -242,7 +228,7 @@ def collect_nodeids(config_dir: str) -> set:
         if not os.path.exists(path):
             continue
         data = load_json(path)
-        if filename in TYPE_A_FILES or filename in INDEX_ONLY_FILES:
+        if filename in TYPE_A_FILES:
             for ent in data:
                 nodeids.update(ent.get("nodeids", {}).keys())
         elif filename == FILE_TEMP:
@@ -259,13 +245,11 @@ def collect_nodeids(config_dir: str) -> set:
 def build_index_from_data(type_a_entries: List[Tuple[str, List[dict]]],
                           temp_data: Optional[dict] = None,
                           platform_data: Optional[dict] = None,
-                          extra_entries: Optional[List[Tuple[str, List[dict]]]] = None,
                           running_skip_data: Optional[dict] = None) -> dict:
     """从已加载的 conf 数据构建 nodeid -> {"file", "category", "issue"} 索引。
 
     数据来自运行时拉取的上游 conf（fetch_upstream.py --fetch-conf），
     本仓库不再维护黑名单静态副本；build_index(dir) 是本函数的按目录加载版。
-    extra_entries 为仅参与 U/索引的变体文件，使用 setdefault 以免覆盖主分类信息。
     """
     index: dict = {}
     for filename, entries in type_a_entries:
@@ -277,15 +261,6 @@ def build_index_from_data(type_a_entries: List[Tuple[str, List[dict]]],
                     "category": cat,
                     "issue": meta.get("issue", "") if isinstance(meta, dict) else "",
                 }
-    for filename, entries in (extra_entries or []):
-        for ent in entries:
-            cat = ent.get("category", "")
-            for nid, meta in ent.get("nodeids", {}).items():
-                index.setdefault(nid, {
-                    "file": filename,
-                    "category": cat,
-                    "issue": meta.get("issue", "") if isinstance(meta, dict) else "",
-                })
     if temp_data:
         for g in temp_data.get("groups", []):
             for nid in g.get("nodes", []):
@@ -317,7 +292,6 @@ def build_index(config_dir: str) -> dict:
         load_type_a(config_dir),
         _load_json_if_exists(os.path.join(config_dir, FILE_TEMP)),
         _load_json_if_exists(os.path.join(config_dir, FILE_PLATFORM)),
-        load_extra_entries(config_dir),
         _load_json_if_exists(os.path.join(config_dir, FILE_RUNNING_SKIPED)),
     )
 
@@ -405,7 +379,7 @@ def classify_by_rules(nodeid: str, message: str, ops: Optional[List[str]] = None
     """按 error_routing.json 的 files 顺序做主判定：命中即返回目标文件与 category。
 
     files 的 key 顺序即优先级；同一文件内按 rules 顺序匹配。未命中返回 None。
-    addable=false 的文件（a3a5/temporary/running_skiped/platform）只登记用途，
+    addable=false 的文件（temporary/running_skiped/platform）只登记用途，
     不参与新分组路由，直接跳过。
     新分组用 rule.group_log（{match} 替换为命中内容）作为 log 元素。
     """

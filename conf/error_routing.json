@@ -1,5 +1,5 @@
 {
-  "description": "报错 -> 黑名单文件 路由配置（加入线主判定）。files 以目标 conf 文件名称为 key，key 的先后顺序即匹配优先级；每个文件先用自己的 rules 判定，命中即返回该文件。category 使用上游取值：device not supported / dtype not supported / cann not supported。addable=false 的文件不参与新分组路由（仅用于 U / 删减 / move_passed），其 rules 用 match_basis 说明真实分组依据：paired_log_diff / issue_reason / skip_reason / passed_platform。",
+  "description": "报错 -> 黑名单文件 路由配置（加入线主判定）。files 以目标 conf 文件名称为 key，key 的先后顺序即匹配优先级；每个文件先用自己的 rules 判定，命中即返回该文件。category 使用上游取值：device not supported / dtype not supported / cann not supported。addable=false 的文件不参与新分组路由（仅用于 U / 删减 / move_passed），其 rules 用 match_basis 说明真实分组依据：issue_reason / passed_platform。",
   "files": {
     "hardware_unsupported_testcases.json": {
       "category": "device not supported",
@@ -150,31 +150,6 @@
             "dtype are bool is not supported",
             "padding size should be less than",
             "Dim of self should be last 2 dims"
-          ]
-        }
-      ]
-    },
-    "a3a5_log_diff_testcases.json": {
-      "addable": false,
-      "role": "a3_a5_log_diff",
-      "match_basis": "paired_log_diff",
-      "note": "a3/a5 双平台日志差异：实测 48 组、96 条 log 全部成对不同（a3 报错 != a5 报错），category 仅 device/dtype。必须同时拿到双平台日志才能建组，单条报错无法路由；仅参与全集 U 与删减。",
-      "rules": [
-        {
-          "name": "a3_a5_log_diff",
-          "type": "paired_log_diff",
-          "note": "同一 nodeid 在 a3、a5 上失败日志不同才归入此文件（不是按单条报错匹配）",
-          "categories": [
-            "device not supported",
-            "dtype not supported"
-          ],
-          "samples": [
-            "a3: not implemented for DT_DOUBLE | a5: not implemented for DT_UINT8",
-            "a3: not implemented for DT_INT32 | a5: not implemented for DT_UINT8",
-            "a3: The values for attribute 'dtype' do not match: torch.float64 != torch.float32 | a5: torch.float32 != torch.float64",
-            "a3: input must be half, float or bfloat16 | a5: input must be half, float, or bfloat16",
-            "a3: Self dtype DT_INT16 should be in dtype support list | a5: self dtype [DT_INT16] should be in dtype support list",
-            "a3: call aclnnConvolutionBackward failed | a5: Check whether the shape of input/output tensor is correct"
           ]
         }
       ]
