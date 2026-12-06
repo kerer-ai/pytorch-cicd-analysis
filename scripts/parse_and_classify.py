@@ -27,7 +27,8 @@
 输出：out/parsed_cases.json =
   {run_id, runs:[...], cases:[{nodeid, status, log, file, platform, source, run_id, ts}]}
   - 按 (nodeid, platform, run_id) 首现保位去重（避免同平台 shard 内重复计数）。
-  - log 取自 message 字段（§3.1 的 log），仅 failed 时保留；patrol 线不需要日志。
+  - log 取自 message 字段（§3.1 的 log），仅 failed 时保留；patrol 线不需要日志，
+    只额外记录 no_testcase（message 含 "No testcase in XML"，表示用例已不存在）。
 """
 from __future__ import annotations
 
@@ -185,6 +186,8 @@ def parse_blacklist_report(path: str) -> list:
             status = row.get(f"{plat}_status")
             if not status:
                 continue
+            # 只判断是否「用例已不存在」，不保留整段日志（a3_log/a5_log 可达数百 MB）
+            no_testcase = bc.NO_TESTCASE_MSG in (row.get(f"{plat}_log") or "")
             cases.append({
                 "nodeid": nodeid,
                 "status": status,
@@ -194,6 +197,7 @@ def parse_blacklist_report(path: str) -> list:
                 "file": "",
                 "platform": plat,
                 "source": "patrol",
+                "no_testcase": no_testcase,
             })
     return cases
 

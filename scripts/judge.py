@@ -4,13 +4,15 @@
 - judge_add(parsed, index, type_a_entries, records) -> (add, pending, annotated)
   加入准入（§6.1）：failed 且 ∉U 且有 log，且在「上游最近 RECENT_RUNS 次全量 run」
   中连续 failed ≥ ADD_THRESHOLD。分类以 conf/error_routing.json 为主判定：
-  按目标文件分组的报错路由（hardware：double/complex、contiguous、8 维、api-ATen；
-  dtype：ops、dtype 缺失、CANN 约束）。上游已有分组仅用于同文件去重与异文件冲突校验；
+  按目标文件分组的报错路由（hardware：double/complex、contiguous、8 维；dtype：ops、
+  dtype 缺失、CANN 约束；temporary：disabled_api_aten.json 命中的未支持 API/ATen，
+  追加到指定 issue 分组）。上游已有分组仅用于同文件去重与异文件冲突校验；
   路由未命中则交人工（pending，并提示上游文件）。
 - judge_remove(index, records) -> (remove, moved)
   删减准出（§6.2）：以「本次触发的 blacklist-test run」为准（REMOVE_THRESHOLD=1），
-  a3/a5 各自本次 passed 且无 failed 回退；双平台都成立 -> remove；
-  仅单平台成立 -> move_passed。
+  a3/a5 各自本次 passed 且无 failed 回退；status=error 且 message 含
+  "No testcase in XML"（用例被改名/删除）同样视为该平台可删。
+  双平台都成立 -> remove；仅单平台 passed -> move_passed。
 
 阈值见 blacklist_common.ADD_THRESHOLD / REMOVE_THRESHOLD。
 """
@@ -85,7 +87,8 @@ def build_patrol_records(parsed_cases, index):
     """删减方向的观测记录：source=="patrol" 的黑名单节点复测结果。
 
     blacklist-test 复测的是「已在黑名单」的 nodeid，passed/failed 均入序列，
-    供 judge_remove 统计 per-platform 连续 passed；不在黑名单的忽略。
+    供 judge_remove 统计 per-platform 连续 passed；no_testcase 标记「用例已不存在」
+    （status=error，message 含 No testcase in XML）。不在黑名单的忽略。
     """
     cases = [c for c in parsed_cases if c.get("source") == "patrol"]
     cases.sort(key=lambda c: (c.get("ts", ""), c.get("run_id", 0)))
@@ -103,9 +106,11 @@ def build_patrol_records(parsed_cases, index):
         meta = index.get(nid)
         if meta is None:
             continue  # 不在黑名单，忽略（可能已被删除）
-        new.append(make_record(nid, "", meta["category"], meta["issue"],
-                               platform, c["status"], run_id, c.get("ts", ""),
-                               "patrol"))
+        rec = make_record(nid, "", meta["category"], meta["issue"],
+                          platform, c["status"], run_id, c.get("ts", ""),
+                          "patrol")
+        rec["no_testcase"] = bool(c.get("no_testcase"))
+        new.append(rec)
     return new
 
 
@@ -201,6 +206,8 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
         elif res.hit:
             extra["upstream_file"] = res.source_file
             extra["routing_conflict"] = True
+        if rule.group:
+            extra["target_group"] = rule.group
         add.append({
             "nodeid": nid,
             "target_file": rule.target_file,
@@ -208,7 +215,8 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
             "group_log": group_log,
             "category": category,
             "cann": "",
-            "issue": bc.ISSUE_BY_CATEGORY.get(category, ""),
+            "issue": (rule.group or {}).get("issue")
+                     or bc.ISSUE_BY_CATEGORY.get(category, ""),
             "new_group": new_group,
             "matched_by": matched_by,
             **extra,
@@ -236,20 +244,29 @@ def judge_remove(index, records, thresholds=None,
         cat = meta["category"]
         n = thresholds.get(cat, 3)
         ok = {}
+        missing = {}
+        state = {}
         for platform in PLATFORMS:
-            cp, saw_failed = bc.consecutive_tail(
-                _statuses(plats.get(platform, [])), "passed")
-            ok[platform] = (cp >= n) and (not saw_failed)
+            recs = plats.get(platform, [])
+            cp, saw_failed = bc.consecutive_tail(_statuses(recs), "passed")
+            passed_ok = (cp >= n) and (not saw_failed)
+            # 最新一次观测是 error + "No testcase in XML"：用例已被上游改名/删除
+            missing[platform] = bool(recs) and bool(recs[-1].get("no_testcase"))
+            ok[platform] = passed_ok or missing[platform]
+            state[platform] = ("missing" if missing[platform]
+                               else ("passed" if passed_ok else ""))
         if cat in (bc.CATEGORY_DEVICE, bc.CATEGORY_CANN) and enforce_issue_closed:
             # §6.2：device/cann 类额外校验 issue 已关闭
             # TODO(§9.4)：实现 issue 关闭状态查询（gitcode/gh api），当前 stub 不校验
             pass
         if ok.get("a3") and ok.get("a5"):
+            gone = missing.get("a3") or missing.get("a5")
             remove.append({"nodeid": nid, "source_file": meta["file"],
-                           "reason": "双平台连续通过"})
-        elif ok.get("a3"):
+                           "reason": "用例不存在（No testcase in XML）" if gone
+                           else "双平台连续通过"})
+        elif state.get("a3") == "passed":
             moved.append({"nodeid": nid, "platform": "a3"})
-        elif ok.get("a5"):
+        elif state.get("a5") == "passed":
             moved.append({"nodeid": nid, "platform": "a5"})
     return remove, moved
 

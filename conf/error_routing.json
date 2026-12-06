@@ -3,7 +3,7 @@
   "files": {
     "hardware_unsupported_testcases.json": {
       "category": "device not supported",
-      "note": "硬件能力限制：double/complex、contiguous/内存格式、8 维上限、未支持 API/ATen",
+      "note": "硬件能力限制：double/complex、contiguous/内存格式、8 维上限",
       "rules": [
         {
           "name": "hardware_double_complex",
@@ -50,13 +50,6 @@
           "keywords": [
             "cannot be larger than 8 dimensions"
           ]
-        },
-        {
-          "name": "api_aten",
-          "type": "api_aten",
-          "source": "disabled_api_aten.json",
-          "category": "device not supported",
-          "group_log": "{match}"
         }
       ]
     },
@@ -155,11 +148,24 @@
       ]
     },
     "temporary_skiped_grouped.json": {
-      "addable": false,
+      "addable": true,
       "role": "temporary_skip",
-      "match_basis": "issue_reason",
-      "note": "临时跳过分组（_meta + groups[]），上游按 issue 分成 3 组、共 483 个节点；新增分组需 issue 与 reason 人工确认，不按报错自动建组。节点计入全集 U。",
+      "category": "temporarily skipped",
+      "match_basis": "api_aten",
+      "note": "临时跳过分组（_meta + groups[]）。disabled_api_aten.json 命中的未支持 API/ATen 自动追加到 onebox「API支持数据」分组；该分组缺失时按 rule.group 新建。节点计入全集 U。",
       "rules": [
+        {
+          "name": "api_aten_temporary",
+          "type": "api_aten",
+          "source": "disabled_api_aten.json",
+          "category": "temporarily skipped",
+          "group": {
+            "issue": "https://onebox.huawei.com/v/2490e37c86f9f6c499944b85ce5e053d?type=1&sheet=API支持数据",
+            "category": "temporarily skipped",
+            "reason": "ATen算子未实现"
+          },
+          "note": "日志出现 disabled_api_aten.json 中的 API/ATen 名（词边界、取最长）即归入该临时分组"
+        },
         {
           "name": "temporary_skip_groups",
           "type": "issue_reason",

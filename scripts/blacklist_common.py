@@ -87,6 +87,10 @@ WORD_TABLE: List[Tuple[Tuple[str, ...], str]] = [
 # 失败状态归一化（制品里 Go 侧同时统计 failed / errors 两种）
 FAILED_STATUSES = ("failed", "errors", "error")
 
+# blacklist-test 中「nodeid 找不到对应用例」的哨兵消息（status=error），
+# 说明上游用例被改名/删除，黑名单条目应剔除（不做连续通过累计）。
+NO_TESTCASE_MSG = "No testcase in XML"
+
 # ---------------------------------------------------------------------------
 # 本仓库自带配置（非上游 conf）：ops / api-ATen 清单、报错路由规则
 # ---------------------------------------------------------------------------
@@ -306,6 +310,7 @@ class RuleResult:
     group_log: Optional[str] = None     # 新分组的 log 元素
     addable: bool = False               # True=可自动新建分组；False=仅标注
     rule_name: str = ""                 # 命中的规则名（error_routing.json 的 name）
+    group: Optional[dict] = None        # temporary 等按分组写入时的目标分组描述
 
 
 def load_ops(conf_dir: Optional[str] = None, source: Optional[str] = None) -> List[str]:
@@ -423,7 +428,7 @@ def _rule_hit(rule: dict, matched: str, filename: str,
     """把规则命中项转成 RuleResult；category 取规则覆盖值，否则用文件默认值。"""
     group_log = (rule.get("group_log") or "{match}").replace("{match}", matched)
     return RuleResult(rule.get("category") or default_category, filename,
-                      group_log, True, rule.get("name", ""))
+                      group_log, True, rule.get("name", ""), rule.get("group"))
 
 
 # ---------------------------------------------------------------------------

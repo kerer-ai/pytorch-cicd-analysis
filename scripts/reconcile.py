@@ -9,8 +9,8 @@
   3. judge_add / judge_remove 判定（judge.py）：加入阈值 ADD_THRESHOLD=3，
      删减以本次 run 为准（REMOVE_THRESHOLD=1）。加入线以 conf/error_routing.json
      为主判定（按目标文件分组）：先 nodeid 路径规则（仅标注），再按 hardware /
-     dtype 的日志规则决定 category 与落盘文件；上游已有分组仅用于同文件去重与
-     异文件冲突校验，路由未命中交人工。
+     dtype 的日志规则、temporary 的 api-ATen 规则决定 category 与落盘文件；
+     上游已有分组仅用于同文件去重与异文件冲突校验，路由未命中交人工。
   4. 输出 out/candidates.json + out/audit_preview.json + out/summary.md（制品，人工消费）。
   5. 把 add/remove 应用到 conf 内存副本，生成 out/blacklist_update.patch
      （针对上游 ci-test 分支路径的 unified diff，空变更时为空文件）。
@@ -47,8 +47,11 @@ def _apply_adds(data, filename: str, adds: list):
 
     conf 的 log 是数组，按其中每个元素建立「元素 -> 分组」映射；
     候选自带 group_log（判定阶段命中的那个元素），据此定位插入分组。
-    api-ATen / ops 命中的候选带 new_group=True，找不到分组时在文件末尾新建一条。
+    ops 命中的候选带 new_group=True，找不到分组时在文件末尾新建一条。
+    temporary 是 _meta + groups[] 结构，按候选的 target_group.issue 追加节点。
     """
+    if filename == bc.FILE_TEMP:
+        return _apply_temp_adds(data, adds)
     if filename not in bc.TYPE_A_FILES:
         # 非类型 A 无 log 分组，无法自动定位插入点，交人工
         return 0, [a["nodeid"] for a in adds], 0
@@ -73,6 +76,43 @@ def _apply_adds(data, filename: str, adds: list):
             continue
         nodeids[a["nodeid"]] = {"cann": a.get("cann", ""), "issue": a.get("issue", "")}
         applied += 1
+    return applied, skipped, created
+
+
+def _apply_temp_adds(data, adds):
+    """把候选追加到 temporary 分组：按 target_group.issue 定位，缺失则新建该分组。"""
+    groups = data.setdefault("groups", [])
+    applied, skipped, created = 0, [], 0
+    for a in adds:
+        spec = a.get("target_group") or {}
+        issue = (spec.get("issue") or "").strip()
+        group = None
+        if issue:
+            for g in groups:
+                if (g.get("issue") or "").strip() == issue:
+                    group = g
+                    break
+        if group is None:
+            if not issue:
+                skipped.append(a["nodeid"])
+                continue
+            group = {
+                "category": spec.get("category") or a.get("category", ""),
+                "reason": spec.get("reason", ""),
+                "issue": issue,
+                "nodes": [],
+            }
+            groups.append(group)
+            created += 1
+        nodes = group.setdefault("nodes", [])
+        if a["nodeid"] in nodes:
+            continue
+        nodes.append(a["nodeid"])
+        applied += 1
+    if applied or created:
+        meta = data.setdefault("_meta", {})
+        meta["group_count"] = len(groups)
+        meta["total_nodes"] = sum(len(g.get("nodes", [])) for g in groups)
     return applied, skipped, created
 
 
@@ -101,6 +141,11 @@ def _apply_removes(data, filename: str, removes: list) -> int:
             if remain:
                 groups.append(g)
         data["groups"] = groups
+        if applied:
+            meta = data.get("_meta")
+            if meta is not None:
+                meta["group_count"] = len(groups)
+                meta["total_nodes"] = sum(len(g.get("nodes", [])) for g in groups)
     return applied
 
 
@@ -183,7 +228,10 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
     if add:
         lines.append("### 建议加入")
         for i in add:
-            how = "新建分组" if i.get("new_group") else "已有分组"
+            if i.get("target_group"):
+                how = "指定分组"
+            else:
+                how = "新建分组" if i.get("new_group") else "已有分组"
             conflict = ""
             if i.get("routing_conflict"):
                 conflict = f"，上游原归入 `{i.get('upstream_file')}`（冲突待确认）"
