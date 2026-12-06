@@ -7,12 +7,20 @@
   按目标文件分组的报错路由（hardware：double/complex、contiguous、8 维；dtype：ops、
   dtype 缺失、CANN 约束；temporary：disabled_api_aten.json 命中的未支持 API/ATen，
   追加到指定 issue 分组）。上游已有分组仅用于同文件去重与异文件冲突校验；
-  路由未命中则交人工（pending，并提示上游文件）。
+  路由未命中则交人工（pending，并提示上游文件）。新增节点的 cann 字段由
+  两平台日志中的 aclnn 接口拼成 `A3|A5`（缺失侧留空）。
 - judge_remove(index, records) -> (remove, moved)
   删减准出（§6.2）：以「本次触发的 blacklist-test run」为准（REMOVE_THRESHOLD=1），
   a3/a5 各自本次 passed 且无 failed 回退；status=error 且 message 含
   "No testcase in XML"（用例被改名/删除）同样视为该平台可删。
   双平台都成立 -> remove；仅单平台 passed -> move_passed。
+  move_passed 只是「平台通过标注」：失败条目保留（另一平台仍失败），
+  只在 platform_passed_diff 的 passed_a3/a5 中确保存在并清掉另一侧，
+  不把节点从 dtype/hardware/temporary 里迁走。
+  status=skipped 视为本次未执行、不需要看护，按「该平台可删」处理
+  （不产生 move_passed，避免把 skipped 记成 passed）。
+  对 failed 额外做日志校验（同因/异因/未知）：异因说明旧分组疑似失效，
+  记入 log_changes 交人工复核，不自动删除（用例仍在失败）。
 
 阈值见 blacklist_common.ADD_THRESHOLD / REMOVE_THRESHOLD。
 """
@@ -22,7 +30,7 @@ import argparse
 import json
 import os
 import sys
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import blacklist_common as bc
@@ -109,6 +117,7 @@ def build_patrol_records(parsed_cases, index):
         rec = make_record(nid, "", meta["category"], meta["issue"],
                           platform, c["status"], run_id, c.get("ts", ""),
                           "patrol")
+        rec["log"] = c.get("log", "")
         rec["no_testcase"] = bool(c.get("no_testcase"))
         new.append(rec)
     return new
@@ -222,7 +231,10 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
             "log": log,
             "group_log": group_log,
             "category": category,
-            "cann": "",
+            "cann": bc.compose_cann({
+                p: latest[(nid, p)][1].get("log", "")
+                for p in PLATFORMS if (nid, p) in latest
+            }),
             "issue": (rule.group or {}).get("issue")
                      or bc.ISSUE_BY_CATEGORY.get(category, ""),
             "new_group": new_group,
@@ -233,9 +245,25 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
 
 
 def judge_remove(index, records, thresholds=None,
-                 enforce_issue_closed: bool = False) -> Tuple[list, list]:
+                 enforce_issue_closed: bool = False, type_a_entries=None,
+                 log_changes: Optional[list] = None) -> Tuple[list, list]:
+    """删减准出判定。
+
+    单平台「可删」= passed / No testcase in XML / skipped（本次未执行，无需看护）；
+    双平台可删 -> remove；仅单平台 passed -> move_passed（只维护 passed_a3/a5 标注，
+    失败条目仍保留）。platform_passed_diff 内的条目同样参与判定。
+
+    除 status 外，对 failed 的观测额外做日志校验（同因/异因/未知）：
+      same      —— 仍命中原分组 log，维持「仍失败」；
+      different —— 不再命中原分组，旧分组疑似失效，记入 log_changes 交人工复核
+                   （不因此自动删除：用例仍在失败，直接删会变成未豁免失败）；
+      unknown   —— 无日志或 conf 无可比 log（temporary/running_skiped），保守按仍失败。
+    type_a_entries 为空时退化为纯 status 判定（log_changes 不产出）。
+    """
     thresholds = thresholds or bc.REMOVE_THRESHOLDS
     series = _series_map(records, "patrol")
+    expected = (bc.expected_logs_by_nodeid(type_a_entries)
+                if type_a_entries is not None else None)
     by_nid: dict = {}
     for (nid, platform), recs in series.items():
         by_nid.setdefault(nid, {})[platform] = recs
@@ -245,9 +273,6 @@ def judge_remove(index, records, thresholds=None,
     for nid, plats in by_nid.items():
         meta = index.get(nid)
         if meta is None:
-            continue
-        if meta["file"] == bc.FILE_PLATFORM:
-            # passed_diff 语义的完整删减线待确认（§9.2 / RFC），暂不处理
             continue
         cat = meta["category"]
         n = thresholds.get(cat, bc.REMOVE_THRESHOLD)
@@ -260,19 +285,43 @@ def judge_remove(index, records, thresholds=None,
             passed_ok = (cp >= n) and (not saw_failed)
             # 最新一次观测是 error + "No testcase in XML"：用例已被上游改名/删除
             missing[platform] = bool(recs) and bool(recs[-1].get("no_testcase"))
-            ok[platform] = passed_ok or missing[platform]
+            # 最新一次观测是 skipped：用例本次未执行，同样不需要黑名单看护
+            skipped_ok = (bool(recs) and not missing[platform]
+                          and bc.is_skipped(recs[-1].get("status", "")))
+            ok[platform] = passed_ok or missing[platform] or skipped_ok
             state[platform] = ("missing" if missing[platform]
-                               else ("passed" if passed_ok else ""))
+                               else ("passed" if passed_ok
+                                     else ("skipped" if skipped_ok else "")))
+            # 日志校验：仅对「本次失败」的观测做同因/异因判断
+            last = recs[-1] if recs else None
+            if (expected is not None and last is not None
+                    and bc.is_failed(last.get("status", ""))
+                    and not missing[platform]):
+                verdict = bc.compare_failure_log(
+                    last.get("log", ""), expected.get(nid))
+                if verdict == bc.LOG_DIFFERENT and log_changes is not None:
+                    log_changes.append({
+                        "nodeid": nid,
+                        "platform": platform,
+                        "source_file": meta["file"],
+                        "category": cat,
+                        "log_snippet": bc.bounded_snippet(last.get("log", "")),
+                    })
         if cat in (bc.CATEGORY_DEVICE, bc.CATEGORY_CANN) and enforce_issue_closed:
             # §6.2：device/cann 类额外校验 issue 已关闭
             # TODO(§9.4)：实现 issue 关闭状态查询（gitcode/gh api），当前 stub 不校验
             pass
         if ok.get("a3") and ok.get("a5"):
             gone = missing.get("a3") or missing.get("a5")
+            both_passed = (state.get("a3") == "passed"
+                           and state.get("a5") == "passed")
+            reason = ("用例不存在（No testcase in XML）" if gone
+                      else ("双平台连续通过" if both_passed
+                            else "双平台无需看护（passed/skipped）"))
             remove.append({"nodeid": nid, "source_file": meta["file"],
-                           "reason": "用例不存在（No testcase in XML）" if gone
-                           else "双平台连续通过"})
+                           "reason": reason})
         elif state.get("a3") == "passed":
+            # 仅标注平台差异：失败条目保留（a5 仍失败），只把 nodeid 记入 passed_a3
             moved.append({"nodeid": nid, "platform": "a3"})
         elif state.get("a5") == "passed":
             moved.append({"nodeid": nid, "platform": "a5"})
@@ -296,9 +345,12 @@ def main() -> None:
                + build_patrol_records(parsed, index))
 
     add, pending, annotated = judge_add(parsed, index, type_a_entries, records)
-    remove, moved = judge_remove(index, records)
+    log_changes: list = []
+    remove, moved = judge_remove(index, records, type_a_entries=type_a_entries,
+                                 log_changes=log_changes)
     print(json.dumps({"add": add, "annotated": annotated, "remove": remove,
-                      "move_passed": moved, "new_class_pending": pending},
+                      "move_passed": moved, "new_class_pending": pending,
+                      "log_changed": log_changes},
                      ensure_ascii=False, indent=2))
 
 

@@ -37,6 +37,7 @@ name: Blacklist Auto Reconcile
 #       自带 a3_status / a5_status 与日志，无需下载全部 shard 再猜平台）。
 #     - a3/a5 各自本次 passed 且无失败回退 -> 可删；status=error 且 message 含
 #       "No testcase in XML"（用例被上游改名/删除）同样按可删处理；
+#       status=skipped（本次未执行）不需要看护，也按该平台可删处理；
 #       双平台可删 -> remove，仅单平台 passed -> move_passed。
 
 on:

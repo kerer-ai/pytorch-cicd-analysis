@@ -306,7 +306,7 @@ def fetch_recent(repo: str, workflow: str, artifact: str, out_dir: str,
             raise SystemExit(msg)
         print("warning: " + msg
               + ("; 加入线将跳过" if not picked else "; 按可用轮次降级"))
-    if len(picked) < limit:
+    if len(picked) < limit and not allow_short:
         raise SystemExit(
             f"only {len(picked)} usable run(s) of {workflow} with artifact "
             f"'{artifact}'{'/' + member if member else ''} (need {limit})")

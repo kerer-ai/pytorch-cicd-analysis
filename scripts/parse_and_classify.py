@@ -186,14 +186,18 @@ def parse_blacklist_report(path: str) -> list:
             status = row.get(f"{plat}_status")
             if not status:
                 continue
+            raw_log = row.get(f"{plat}_log") or ""
             # 只判断是否「用例已不存在」，不保留整段日志（a3_log/a5_log 可达数百 MB）
-            no_testcase = bc.NO_TESTCASE_MSG in (row.get(f"{plat}_log") or "")
+            no_testcase = bc.NO_TESTCASE_MSG in raw_log
+            # 删减线日志校验：仅失败时保留有界片段（首尾），passed 不带日志
+            log_snippet = (bc.bounded_snippet(raw_log)
+                           if bc.is_failed(status) else "")
             cases.append({
                 "nodeid": nodeid,
                 "status": status,
-                # 删减判定只看 status；上游每行带 a3_log/a5_log 全量日志，
-                # 单次 run 解压后可达数百 MB，这里不保留，避免内存与体积爆炸
-                "log": "",
+                # 删减判定主要看 status；log 仅保留有界片段用于「同因/异因」校验，
+                # 避免把数百 MB 的原始日志带进 parsed_cases。
+                "log": log_snippet,
                 "file": "",
                 "platform": plat,
                 "source": "patrol",

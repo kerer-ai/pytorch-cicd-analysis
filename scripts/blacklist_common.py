@@ -89,6 +89,8 @@ WORD_TABLE: List[Tuple[Tuple[str, ...], str]] = [
 
 # 失败状态归一化（制品里 Go 侧同时统计 failed / errors 两种）
 FAILED_STATUSES = ("failed", "errors", "error")
+# 跳过不算失败：用例本次未执行（测试自身 skip 装饰器等），不需要黑名单看护。
+SKIPPED_STATUSES = ("skipped", "skip")
 
 # blacklist-test 中「nodeid 找不到对应用例」的哨兵消息（status=error），
 # 说明上游用例被改名/删除，黑名单条目应剔除（不做连续通过累计）。
@@ -382,6 +384,93 @@ def match_path_rule(nodeid: str) -> Optional[RuleResult]:
     return None
 
 
+# 日志中的 aclnn 接口名：优先取 `call aclnnXxx failed`，否则退回 `call aclnnXxx`
+RE_ACLNN_FAILED = re.compile(r"call\s+(aclnn[A-Za-z0-9_]+)\s+failed")
+RE_ACLNN_CALL = re.compile(r"call\s+(aclnn[A-Za-z0-9_]+)")
+
+
+def extract_cann_apis(message: str) -> List[str]:
+    """从日志中提取 aclnn 接口名（去重保序），用于填写 nodeids[*].cann。"""
+    if not message:
+        return []
+    found: List[str] = []
+
+    def _add(name: str) -> None:
+        if name not in found:
+            found.append(name)
+
+    for mo in RE_ACLNN_FAILED.finditer(message):
+        _add(mo.group(1))
+    if not found:
+        for mo in RE_ACLNN_CALL.finditer(message):
+            _add(mo.group(1))
+    return found
+
+
+def compose_cann(logs_by_platform: dict) -> str:
+    """拼装上游 cann 字段：`A3侧接口|A5侧接口`，多接口用 `; ` 分隔。
+
+    与上游取值一致：某平台无接口时该侧留空（如 `aclnnConvolution|`），
+    两侧都取不到则返回空串。
+    """
+    parts = ["; ".join(extract_cann_apis(logs_by_platform.get(p, "")))
+             for p in ("a3", "a5")]
+    if not parts[0] and not parts[1]:
+        return ""
+    return "|".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# 删减线日志校验（有界片段 + 三档）
+#
+# blacklist-report.json 的 a3_log/a5_log 可达数百 MB，不能整段带进 parsed_cases；
+# 只保留有界片段（首尾），用于和上游 conf 的分组 log 比对：
+#   same      —— 本次失败仍命中该 nodeid 所属分组的 log（同一问题，保持黑名单）
+#   different —— 本次失败不再命中原分组（原问题疑似消失，分组失效，交人工复核）
+#   unknown   —— 无日志 / 该 nodeid 在 conf 中没有可比的 log（temporary 等）
+# ---------------------------------------------------------------------------
+PATROL_LOG_SNIPPET = 2000
+LOG_SAME = "same"
+LOG_DIFFERENT = "different"
+LOG_UNKNOWN = "unknown"
+
+
+def bounded_snippet(message: str, limit: int = PATROL_LOG_SNIPPET) -> str:
+    """把日志裁剪为有界片段：超长时保留头 3/4 + 尾 1/4，避免丢掉末尾的错误码。"""
+    if not message:
+        return ""
+    if len(message) <= limit:
+        return message
+    head = limit * 3 // 4
+    tail = limit - head
+    return message[:head] + "\n...[truncated]...\n" + message[-tail:]
+
+
+def expected_logs_by_nodeid(type_a_entries) -> dict:
+    """nodeid -> 所在分组的 log 元素列表（仅类型 A：dtype/hardware）。"""
+    out: dict = {}
+    for _filename, entries in type_a_entries or []:
+        for ent in entries:
+            logs = [x for x in normalize_logs(ent.get("log")) if x.strip()]
+            for nid in ent.get("nodeids", {}):
+                out.setdefault(nid, []).extend(logs)
+    return out
+
+
+def compare_failure_log(message: str, expected_logs: Optional[List[str]]) -> str:
+    """三档比对本次失败日志与 nodeid 所属分组的 log。"""
+    if not message or not expected_logs:
+        return LOG_UNKNOWN
+    msg = message.strip()
+    for item in expected_logs:
+        if item.strip() == msg:
+            return LOG_SAME
+    for item in expected_logs:
+        if _element_in_message(item, msg):
+            return LOG_SAME
+    return LOG_DIFFERENT
+
+
 def classify_by_rules(nodeid: str, message: str, ops: Optional[List[str]] = None,
                       api_names: Optional[List[str]] = None) -> Optional[RuleResult]:
     """按 error_routing.json 的 files 顺序做主判定：命中即返回目标文件与 category。
@@ -519,3 +608,7 @@ def consecutive_tail(series: List[str], target: str, max_n: Optional[int] = None
 
 def is_failed(status: str) -> bool:
     return status in FAILED_STATUSES
+
+
+def is_skipped(status: str) -> bool:
+    return status in SKIPPED_STATUSES

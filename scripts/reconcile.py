@@ -146,21 +146,43 @@ def _apply_removes(data, filename: str, removes: list) -> int:
             if meta is not None:
                 meta["group_count"] = len(groups)
                 meta["total_nodes"] = sum(len(g.get("nodes", [])) for g in groups)
+    elif filename == bc.FILE_PLATFORM:
+        # 双平台无需看护：从两侧平台通过清单中移除
+        for key in ("passed_a3", "passed_a5"):
+            lst = data.get(key) or []
+            remain = [n for n in lst if n not in nids]
+            applied += len(lst) - len(remain)
+            data[key] = remain
     return applied
 
 
-def build_blacklist_patch(add, remove, conf_dir, patch_out) -> dict:
-    """应用候选到 conf 副本并输出 unified diff（空变更 -> 空文件）。"""
+def build_blacklist_patch(add, remove, conf_dir, patch_out, moved=None) -> dict:
+    """应用候选到 conf 副本并输出 unified diff（空变更 -> 空文件）。
+
+    platform_passed_diff 的维护口径：
+      - remove（双平台无需看护）-> 从 passed_a3/passed_a5 一并清除；
+      - moved（单平台 passed）-> 只确保在 passed_<platform>，失败条目保留。
+    """
+    moved = moved or []
     adds_by, removes_by = {}, {}
     for a in add:
         adds_by.setdefault(a["target_file"], []).append(a)
     for r in remove:
         removes_by.setdefault(r["source_file"], []).append(r)
 
-    diffs, applied_adds, applied_removes, skipped = [], 0, 0, []
+    files = set(adds_by) | set(removes_by)
+    if moved or removes_by:
+        platform_path = os.path.join(conf_dir, bc.FILE_PLATFORM)
+        if os.path.exists(platform_path):
+            files.add(bc.FILE_PLATFORM)
+
+    diffs, applied_adds, applied_removes, applied_moves = [], 0, 0, 0
+    skipped = []
     new_groups = 0
     skipped_removes = []
-    for filename in sorted(set(adds_by) | set(removes_by)):
+    # 双平台无需看护的节点：离开 U，需同步清掉平台标注
+    purged = {r["nodeid"] for r in remove}
+    for filename in sorted(files):
         if filename == bc.FILE_RUNNING_SKIPED:
             # running_skiped 是 nodeid -> reason 字典，补丁改写易改错结构，交人工
             skipped_removes.extend(r["nodeid"] for r in removes_by.get(filename, []))
@@ -169,13 +191,23 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out) -> dict:
         with open(path, encoding="utf-8", newline="") as f:
             raw = f.read()
         data = json.loads(raw)
-        if filename in adds_by:
-            n, sk, created = _apply_adds(data, filename, adds_by[filename])
-            applied_adds += n
-            new_groups += created
-            skipped.extend(sk)
-        if filename in removes_by:
-            applied_removes += _apply_removes(data, filename, removes_by[filename])
+        if filename == bc.FILE_PLATFORM:
+            if filename in removes_by:
+                applied_removes += _apply_removes(data, filename, removes_by[filename])
+            if purged:
+                for key in ("passed_a3", "passed_a5"):
+                    data[key] = [n for n in data.get(key, []) if n not in purged]
+            if moved:
+                applied_moves += _apply_moves(data, moved)
+        else:
+            if filename in adds_by:
+                n, sk, created = _apply_adds(data, filename, adds_by[filename])
+                applied_adds += n
+                new_groups += created
+                skipped.extend(sk)
+            if filename in removes_by:
+                applied_removes += _apply_removes(data, filename,
+                                                  removes_by[filename])
         new = _serialize_conf(filename, data)
         if new == raw:
             continue
@@ -193,9 +225,31 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out) -> dict:
     with open(patch_out, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     return {"patch": patch_out, "applied_adds": applied_adds,
-            "applied_removes": applied_removes, "new_groups": new_groups,
-            "skipped_adds": skipped,
+            "applied_removes": applied_removes, "applied_moves": applied_moves,
+            "new_groups": new_groups, "skipped_adds": skipped,
             "skipped_removes": skipped_removes, "patch_bytes": len(text)}
+
+
+def _apply_moves(data, moved: list) -> int:
+    """维护平台通过标注：确保 nodeid 在 passed_<platform>，并清掉另一侧。
+
+    失败条目（dtype/hardware/temporary）不动：另一平台仍失败时它必须保留。
+    """
+    applied = 0
+    for m in moved:
+        nid, platform = m["nodeid"], m["platform"]
+        key = "passed_" + platform
+        other = "passed_a5" if platform == "a3" else "passed_a3"
+        own = data.setdefault(key, [])
+        if nid not in own:
+            own.append(nid)
+            applied += 1
+        others = data.get(other) or []
+        if nid in others:
+            others.remove(nid)
+            data[other] = others
+            applied += 1
+    return applied
 
 
 def _window_text(windows) -> str:
@@ -205,7 +259,8 @@ def _window_text(windows) -> str:
 
 
 def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
-                      patch_info=None, join_windows=None, patrol_runs=0):
+                      patch_info=None, join_windows=None, patrol_runs=0,
+                      log_changes=None):
     lines = [
         "## 黑名单自动对账候选", "",
         f"- 黑名单全集 U（上游 conf 运行时构建）: {u_size}",
@@ -215,7 +270,8 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
         f"- 删减线（本次触发的 blacklist-test）: {patrol_runs} 轮，"
         f"阈值本次通过（REMOVE_THRESHOLD={bc.REMOVE_THRESHOLD}）",
         f"- add: {len(add)}", f"- remove: {len(remove)}",
-        f"- move_passed: {len(moved)}", f"- new_class_pending: {len(pending)}",
+        f"- move_passed（仅补平台通过标注，失败条目保留）: {len(moved)}", f"- new_class_pending: {len(pending)}",
+        f"- 日志与分组不一致（需复核）: {len(log_changes or [])}",
         f"- 仅标注不加入（CUDA专属 / 滞后解耦文件）: {len(annotated)}", "",
     ]
     if patch_info is not None:
@@ -261,6 +317,13 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
         for i in moved:
             lines.append(f"- `{i['nodeid']}` -> {i['platform']}")
         lines.append("")
+    if log_changes:
+        lines.append("### 日志与分组不一致（需人工复核）")
+        for i in log_changes:
+            lines.append(f"- `{i['nodeid']}` ({i['platform']}, "
+                         f"{i['source_file']}/{i['category']}) 本次失败日志不再命中"
+                         f"原分组，原问题可能已消失，确认后重新归类")
+        lines.append("")
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "summary.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
@@ -303,16 +366,21 @@ def main() -> None:
 
     # 3. 判定
     add, pending, annotated = judge.judge_add(parsed, index, type_a_entries, records)
-    remove, moved = judge.judge_remove(index, records)
+    log_changes: list = []
+    remove, moved = judge.judge_remove(index, records,
+                                       type_a_entries=type_a_entries,
+                                       log_changes=log_changes)
 
     # 4. 候选制品（人工消费；本仓库不落盘黑名单）
     candidates = {"add": add, "annotated": annotated, "remove": remove,
-                  "move_passed": moved, "new_class_pending": pending}
+                  "move_passed": moved, "new_class_pending": pending,
+                  "log_changed": log_changes}
     with open(os.path.join(a.out, "candidates.json"), "w", encoding="utf-8") as f:
         json.dump(candidates, f, ensure_ascii=False, indent=2)
 
     # 4b. 把候选应用到 conf 内存副本 -> 上游格式补丁（不写本仓库黑名单）
-    patch_info = build_blacklist_patch(add, remove, a.upstream_conf_dir, a.patch_out)
+    patch_info = build_blacklist_patch(add, remove, a.upstream_conf_dir,
+                                       a.patch_out, moved=moved)
 
     audit_preview = {"run_id": a.run_id, "ts": ts, "u_size": u_size,
                      "join_runs": join_runs, "patrol_runs": patrol_runs,
@@ -320,17 +388,19 @@ def main() -> None:
                      "remove_threshold": bc.REMOVE_THRESHOLD,
                      "added": len(add), "removed": len(remove),
                      "moved_passed": len(moved), "new_class_pending": len(pending),
+                     "log_changed": len(log_changes),
                      "annotated": len(annotated),
                      "window_records": len(records),
                      "patch": patch_info}
     with open(os.path.join(a.out, "audit_preview.json"), "w", encoding="utf-8") as f:
         json.dump(audit_preview, f, ensure_ascii=False, indent=2)
     _write_summary_md(add, remove, moved, pending, annotated, u_size, a.out, patch_info,
-                      join_windows, patrol_runs)
+                      join_windows, patrol_runs, log_changes)
 
     print(f"[ANALYZE] U={u_size} join_runs={join_runs} patrol_runs={patrol_runs} "
           f"add={len(add)} "
           f"remove={len(remove)} move_passed={len(moved)} pending={len(pending)} "
+          f"log_changed={len(log_changes)} "
           f"annotated={len(annotated)} "
           f"records={len(records)} patch={patch_info['patch_bytes']}B "
           f"(applied add={patch_info['applied_adds']}, "
