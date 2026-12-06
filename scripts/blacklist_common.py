@@ -29,10 +29,14 @@ CATEGORY_DEVICE = "device not supported"    # DT_DOUBLE/DT_COMPLEX 硬件不支�
 CATEGORY_CANN = "cann not supported"        # contiguous / 维度等 CANN 限制
 CATEGORY_TEMP = "temporarily skipped"       # 临时跳过
 
-# 加入线：单次运行即拉取上游最近 RECENT_RUNS 次全量 run 构成序列，
-# 因此所有类别统一为 RECENT_RUNS（3），否则 N=5 在 3 次窗口内永远无法满足。
-RECENT_RUNS = 3
+# 加入线：单次运行即拉取上游最近 RECENT_RUNS 次全量 run 构成序列。
+# 上游 test-reports 制品仅保留 7 天（upload-artifact retention-days: 7），
+# 7 天内通常只有 2 次可用全量 run，因此窗口取 2：连续 failed 2 次即准入，
+# 既避免单次抖动的偶发失败，也不要求不可得的第 3 次。
+RECENT_RUNS = 2
 ADD_THRESHOLD = RECENT_RUNS
+# 上游制品保留期，run 查找只在该时间窗内进行（更早的制品已过期）。
+RUN_LOOKBACK_DAYS = 7
 # 删减线：blacklist-test 由本流水线每轮触发，以「本次 run」的结果为准，
 # 不做多轮累积，因此阈值恒为 1（本次 a3/a5 均 passed 即 remove）。
 REMOVE_THRESHOLD = 1

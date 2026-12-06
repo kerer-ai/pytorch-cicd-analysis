@@ -30,11 +30,17 @@ import subprocess
 import sys
 import time
 import zipfile
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import blacklist_common as bc
 
 DEFAULT_REPO = "Ascend/pytorch"
 DEFAULT_WORKFLOW = "nightly-main-full-a3.yml"
 DEFAULT_ARTIFACT = "test-reports"
 DEFAULT_REF = "ci-test"
+# 上游 test-reports 按类别分片上传，缺任一类别视为产物不完整（跳过该 run）
+REPORT_CATEGORIES = ("core", "dist", "graph", "tensor", "others")
 # 上游黑名单 conf 所在目录（ci-test 分支）；文件清单以 blacklist_common.ALL_FILES 为准
 DEFAULT_CONF_PATH = ".github/config/blacklist_testccases/conf"
 
@@ -189,8 +195,23 @@ def fetch_artifact_member(repo: str, run_id: int, artifact: str, member: str,
     return path
 
 
+def _report_categories(artifact: str, saved: list) -> set:
+    """从已下载的制品文件名解析类别，如 test-reports-dist-1.zip -> dist。"""
+    found = set()
+    for path in saved:
+        base = os.path.basename(path)
+        if not base.startswith(artifact + "-"):
+            continue
+        found.add(base[len(artifact) + 1:].split("-")[0])
+    return found
+
+
 def recent_runs(repo: str, workflow: str, limit: int, branch: str = "") -> list:
-    """最近 limit 次 conclusion=success 的 run，返回 [{run_id, ts}]，按时间升序。"""
+    """最近 limit 次 conclusion=success 的 run，返回 [{run_id, ts}]，按时间升序。
+
+    只保留 RUN_LOOKBACK_DAYS 天内创建的 run：上游 test-reports 制品
+    retention-days=7，更早的 run 即使当时成功，制品也已过期，不参与判定。
+    """
     q = f"repos/{repo}/actions/workflows/{workflow}/runs?per_page=50&status=success"
     if branch:
         q += f"&branch={branch}"
@@ -198,6 +219,7 @@ def recent_runs(repo: str, workflow: str, limit: int, branch: str = "") -> list:
           f" | sort_by(.created_at) | reverse | .[:{limit}]"
           " | .[] | \"\\(.id)\\t\\(.created_at)\"")
     out = _gh_json([q, "--jq", jq])
+    cutoff = datetime.now(timezone.utc) - timedelta(days=bc.RUN_LOOKBACK_DAYS)
     runs = []
     for line in out.splitlines():
         if "\t" not in line:
@@ -205,12 +227,19 @@ def recent_runs(repo: str, workflow: str, limit: int, branch: str = "") -> list:
         rid, ts = line.split("\t", 1)
         if not rid.strip().isdigit():
             continue
+        try:
+            created = datetime.strptime(ts.strip(), "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if created < cutoff:
+            continue
         runs.append({"run_id": int(rid.strip()), "ts": ts.strip()})
     if not runs:
-        raise SystemExit(f"no successful run found for {repo}/{workflow} "
-                         f"(branch={branch or '*'})")
+        raise SystemExit(f"no successful run of {repo}/{workflow} within "
+                         f"{bc.RUN_LOOKBACK_DAYS} days (branch={branch or '*'})")
     runs.sort(key=lambda r: r["ts"])
-    print(f"recent runs of {workflow}: "
+    print(f"recent runs of {workflow} within {bc.RUN_LOOKBACK_DAYS}d: "
           + ", ".join(f"{r['run_id']}@{r['ts']}" for r in runs))
     return runs
 
@@ -221,9 +250,10 @@ def fetch_recent(repo: str, workflow: str, artifact: str, out_dir: str,
     """下载最近 limit 次「可用」run 的制品，每次落到 out_dir/<run_id>/ 并写 run.json。
 
     run.json 记录 run_id 与 created_at，供解析层按真实时间排序构成状态序列。
-    上游部分 job 是 continue-on-error + always()，会出现 run 成功但制品缺失或
-    只传了部分文件（如 blacklist-report 只有 xlsx）；这类 run 直接跳过，
-    从更早的成功 run 补足 limit 个，避免用残缺数据判定。
+    上游部分 job 是 continue-on-error + always()，会出现 run 成功但制品缺失、
+    分片类别不全或只传了部分文件；这类 run 重试一次（防网络抖动）后仍不完整
+    则跳过，从更早的成功 run 补足 limit 个，避免用残缺数据判定。
+    候选 run 只取 RUN_LOOKBACK_DAYS 天内的（与上游制品保留期一致）。
     """
     candidates = recent_runs(repo, workflow, max(limit * 6, 15), branch)
     picked = []
@@ -231,19 +261,32 @@ def fetch_recent(repo: str, workflow: str, artifact: str, out_dir: str,
         if len(picked) >= limit:
             break
         d = os.path.join(out_dir, str(r["run_id"]))
-        shutil.rmtree(d, ignore_errors=True)
-        os.makedirs(d, exist_ok=True)
-        try:
-            if member:
-                fetch_artifact_member(repo, r["run_id"], artifact, member, d)
-            elif download_all:
-                download_all_artifacts(repo, r["run_id"], artifact, d)
-            else:
-                download_artifact(repo, r["run_id"], artifact,
-                                  os.path.join(d, artifact + ".zip"))
-        except SystemExit as exc:
+        err = None
+        for attempt in (1, 2):
             shutil.rmtree(d, ignore_errors=True)
-            print(f"skip run {r['run_id']}: {exc}")
+            os.makedirs(d, exist_ok=True)
+            try:
+                if member:
+                    fetch_artifact_member(repo, r["run_id"], artifact, member, d)
+                elif download_all:
+                    saved = download_all_artifacts(repo, r["run_id"], artifact, d)
+                    missing = set(REPORT_CATEGORIES) - _report_categories(artifact, saved)
+                    if missing:
+                        raise SystemExit(
+                            f"artifact '{artifact}*' incomplete for run {r['run_id']}: "
+                            f"missing categories {', '.join(sorted(missing))}")
+                else:
+                    download_artifact(repo, r["run_id"], artifact,
+                                      os.path.join(d, artifact + ".zip"))
+                err = None
+                break
+            except SystemExit as exc:
+                err = exc
+                if attempt == 1:
+                    print(f"retry run {r['run_id']} after failure: {exc}")
+        if err is not None:
+            shutil.rmtree(d, ignore_errors=True)
+            print(f"skip run {r['run_id']}: {err}")
             continue
         with open(os.path.join(d, "run.json"), "w", encoding="utf-8") as f:
             json.dump(r, f, ensure_ascii=False, indent=2)

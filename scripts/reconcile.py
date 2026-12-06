@@ -6,7 +6,7 @@
      构建 U / 索引 / 日志精确匹配库；本仓库不保存黑名单副本。
   2. 读 parsed_cases.json：加入线含全量 nightly 最近 RECENT_RUNS 次 run 的观测，
      删减线只含本次触发的 blacklist-test run（均带 run_id/ts），不依赖本地历史。
-  3. judge_add / judge_remove 判定（judge.py）：加入阈值 ADD_THRESHOLD=3，
+  3. judge_add / judge_remove 判定（judge.py）：加入阈值 ADD_THRESHOLD=2，
      删减以本次 run 为准（REMOVE_THRESHOLD=1）。加入线以 conf/error_routing.json
      为主判定（按目标文件分组）：先 nodeid 路径规则（仅标注），再按 hardware /
      dtype 的日志规则、temporary 的 api-ATen 规则决定 category 与落盘文件；

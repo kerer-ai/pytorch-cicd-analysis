@@ -242,7 +242,7 @@ def judge_remove(index, records, thresholds=None,
             # passed_diff 语义的完整删减线待确认（§9.2 / RFC），暂不处理
             continue
         cat = meta["category"]
-        n = thresholds.get(cat, 3)
+        n = thresholds.get(cat, bc.REMOVE_THRESHOLD)
         ok = {}
         missing = {}
         state = {}
