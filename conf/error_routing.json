@@ -209,22 +209,6 @@
         }
       ]
     },
-    "running_skiped_testcases.json": {
-      "addable": false,
-      "role": "running_skip",
-      "match_basis": "skip_reason",
-      "note": "运行中跳过清单（nodeid -> {reason}），实测 2278 条、reason 全部为 \"Only runs on cuda\"；只记录跳过原因、不含报错日志，不参与报错路由。节点计入全集 U 与索引，补丁改写交人工。",
-      "rules": [
-        {
-          "name": "cuda_only_skip",
-          "type": "skip_reason",
-          "keywords": [
-            "Only runs on cuda"
-          ],
-          "note": "上游 2278 条均为该原因；这类用例在 NPU 上应 skip，不应作为 failed 加入黑名单"
-        }
-      ]
-    },
     "platform_passed_diff.json": {
       "addable": false,
       "role": "platform_passed_diff",
