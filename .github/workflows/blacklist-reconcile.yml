@@ -8,10 +8,10 @@ name: Blacklist Auto Reconcile
 #     `git apply -p1 <patch>` 即可应用。
 #   - 手动触发可勾选 auto_commit=true，把补丁提交到本仓库 blacklist_updates/
 #     （仅存档供审阅，不含黑名单本体；默认 false 只出制品）。
-#   - 判定口径（两条线不同）：
+#   - 判定口径（两条线不同，执行顺序：加入线在前，删减线在后）：
 #       加入线：拉全量 nightly 7 天内最近 1 次（成功且制品完整）run，
 #               failed 即建议加入；0 次则跳过加入线，仍继续删减线；
-#       删减线：以本流水线「本次触发的 blacklist-test run」结果为准（单次判定），
+#       删减线：加入线数据就绪后再触发 blacklist-test，以该 run 结果为准（单次判定），
 #               本次 a3/a5 均 passed 即建议删减。
 #     本仓库不持久化任何跨轮状态。
 #
@@ -79,22 +79,10 @@ jobs:
         with:
           python-version: '3.11'
 
-      # 1. 先触发删减线巡检（blacklist-test，ci-test 分支，无参），拿 run_id
-      - name: Trigger blacklist-test (删减线复测)
-        id: trigger
-        env:
-          GH_TOKEN: ${{ secrets.ASCEND_PAT }}
-        run: |
-          set -euo pipefail
-          python3 scripts/fetch_upstream.py \
-            --trigger-workflow blacklist-test.yml \
-            --ref ci-test | tee trigger.log
-          RUN_ID="$(grep -oP '(?<=run_id=)[0-9]+' trigger.log | tail -1)"
-          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-          echo "- blacklist-test run: [$RUN_ID](https://github.com/$UPSTREAM_REPO/actions/runs/$RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
-
-      # 2. 拉加入线 full-a3 / full-a5：7 天内成功的 run，取最近 1 次；
-      #    0 次则跳过该平台加入线（不报错），后续仍跑删减线
+      # 1. 先跑加入线：拉全量 nightly 7 天内最近 1 次（成功且制品完整）run，
+      #    0 次则跳过该平台加入线（不报错），后续仍跑删减线。
+      #    加入线在前、删减线在后：本轮新增节点写进补丁，人工 apply 后
+      #    从下一轮巡检开始参与删减判定。
       #    注意：这两个 nightly workflow 的 run 实际都在 ci-test 分支（非 main）
       - name: Download recent full-a3 / full-a5 (加入线)
         env:
@@ -108,7 +96,7 @@ jobs:
             --workflow nightly-main-full-a5.yml --artifact test-reports \
             --recent 1 --allow-short --branch ci-test --download-all --out-dir reports/full-a5
 
-      # 3. 运行时拉取上游黑名单 conf（构建 U/索引/匹配库的唯一数据源，本仓库不存副本）
+      # 2. 运行时拉取上游黑名单 conf（构建 U/索引/匹配库的唯一数据源，本仓库不存副本）
       - name: Fetch upstream blacklist conf
         env:
           GH_TOKEN: ${{ secrets.ASCEND_PAT }}
@@ -116,6 +104,20 @@ jobs:
           set -euo pipefail
           python3 scripts/fetch_upstream.py \
             --fetch-conf --out-dir reports/upstream_conf
+
+      # 3. 加入线就绪后再触发删减线巡检（blacklist-test，ci-test 分支，无参），拿 run_id
+      - name: Trigger blacklist-test (删减线复测)
+        id: trigger
+        env:
+          GH_TOKEN: ${{ secrets.ASCEND_PAT }}
+        run: |
+          set -euo pipefail
+          python3 scripts/fetch_upstream.py \
+            --trigger-workflow blacklist-test.yml \
+            --ref ci-test | tee trigger.log
+          RUN_ID="$(grep -oP '(?<=run_id=)[0-9]+' trigger.log | tail -1)"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "- blacklist-test run: [$RUN_ID](https://github.com/$UPSTREAM_REPO/actions/runs/$RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
 
       # 4. 等删减线巡检完成，并读取 conclusion（结束 != 成功）
       #    上游失败 -> 直接中止，避免用不完整数据误判候选
