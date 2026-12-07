@@ -225,6 +225,10 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
             extra["routing_conflict"] = True
         if rule.group:
             extra["target_group"] = rule.group
+        # issue 优先级：temporary 目标分组 → 既有分组的多数 issue → 规则 issue → category 默认
+        up_issue = ""
+        if not new_group:
+            up_issue = bc.group_issue(type_a_entries, res.source_file, group_log)
         add.append({
             "nodeid": nid,
             "target_file": rule.target_file,
@@ -236,6 +240,8 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
                 for p in PLATFORMS if (nid, p) in latest
             }),
             "issue": (rule.group or {}).get("issue")
+                     or up_issue
+                     or rule.issue
                      or bc.ISSUE_BY_CATEGORY.get(category, ""),
             "new_group": new_group,
             "matched_by": matched_by,

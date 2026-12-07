@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Tuple
 
@@ -54,6 +55,7 @@ REMOVE_THRESHOLDS = {
 
 # issue 默认映射（对齐 conf/unsupported_log.json 的 category_issues；§9.4 待确认）
 ISSUE_BY_CATEGORY = {
+    CATEGORY_DTYPE: "https://gitcode.com/Ascend/pytorch/issues/5315",
     CATEGORY_DEVICE: "https://gitcode.com/Ascend/pytorch/issues/5314",
     CATEGORY_CANN: "https://gitcode.com/Ascend/pytorch/issues/5315",
 }
@@ -316,6 +318,7 @@ class RuleResult:
     addable: bool = False               # True=可自动新建分组；False=仅标注
     rule_name: str = ""                 # 命中的规则名（error_routing.json 的 name）
     group: Optional[dict] = None        # temporary 等按分组写入时的目标分组描述
+    issue: str = ""                     # 命中的规则 issue（新分组用）
 
 
 def load_ops(conf_dir: Optional[str] = None, source: Optional[str] = None) -> List[str]:
@@ -488,7 +491,7 @@ def classify_by_rules(nodeid: str, message: str, ops: Optional[List[str]] = None
         for rule in target.get("rules", []):
             matched = _match_rule(rule, message, ops, api_names)
             if matched:
-                return _rule_hit(rule, matched, filename, default_category)
+                return _rule_hit(rule, matched, filename, default_category, message)
     return None
 
 
@@ -516,11 +519,44 @@ def _match_rule(rule: dict, message: str, ops: Optional[List[str]],
 
 
 def _rule_hit(rule: dict, matched: str, filename: str,
-              default_category: str) -> RuleResult:
-    """把规则命中项转成 RuleResult；category 取规则覆盖值，否则用文件默认值。"""
+              default_category: str, message: str = "") -> RuleResult:
+    """把规则命中项转成 RuleResult；category 取规则覆盖值，否则用文件默认值。
+
+    issue 解析顺序：issue_rules（按正则细分问题）→ issues（keyword 精确映射）
+    → rule.issue；都未配置时留空，由调用方回退 category 默认 issue。
+    """
     group_log = (rule.get("group_log") or "{match}").replace("{match}", matched)
+    issue = rule.get("issue", "")
+    for spec in rule.get("issue_rules") or []:
+        pattern = spec.get("regex", "")
+        if pattern and re.search(pattern, message or ""):
+            issue = spec.get("issue", issue)
+            break
+    else:
+        issue = (rule.get("issues") or {}).get(matched, issue)
     return RuleResult(rule.get("category") or default_category, filename,
-                      group_log, True, rule.get("name", ""), rule.get("group"))
+                      group_log, True, rule.get("name", ""), rule.get("group"),
+                      issue)
+
+
+def group_issue(type_a_entries, filename: str, group_log: str) -> str:
+    """取上游某日志分组内 nodeid 的多数 issue，作为并入该组新节点的 issue。
+
+    上游 issue 是按算子/根因逐节点维护的，同一分组内可能不同；取多数值
+    是该组当前追踪的主 issue，比 category 默认值更贴近上游实际。
+    """
+    for fname, entries in type_a_entries or []:
+        if fname != filename:
+            continue
+        for ent in entries:
+            if group_log in normalize_logs(ent.get("log")):
+                counts = Counter(
+                    (v.get("issue") or "").strip()
+                    for v in (ent.get("nodeids") or {}).values()
+                    if isinstance(v, dict) and (v.get("issue") or "").strip()
+                )
+                return counts.most_common(1)[0][0] if counts else ""
+    return ""
 
 
 # ---------------------------------------------------------------------------

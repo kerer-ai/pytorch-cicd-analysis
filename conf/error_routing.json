@@ -6,37 +6,110 @@
       "note": "硬件能力限制：double/complex、contiguous/内存格式、8 维上限",
       "rules": [
         {
-          "name": "hardware_double_complex",
+          "name": "hardware_double",
           "type": "regex",
           "category": "device not supported",
+          "issue": "https://gitcode.com/Ascend/pytorch/issues/6005",
+          "issue_rules": [
+            {
+              "regex": "has incorrect dtype DT_DOUBLE",
+              "issue": "https://gitcode.com/Ascend/pytorch/issues/5315"
+            }
+          ],
           "regex": [
-            "not implemented for DT_(DOUBLE|COMPLEX\\w*)",
+            "not implemented for DT_DOUBLE",
+            "DT_DOUBLE should be in dtype support list",
+            "self dtype \\[DT_DOUBLE\\] should be in dtype support list",
+            "DT_DOUBLE can't be cast to the desired output type",
+            "has incorrect dtype DT_DOUBLE",
+            "promoteType dtype DT_DOUBLE",
+            "Promote type DT_DOUBLE",
+            "out cannot be DT_DOUBLE",
+            "AICPU does not support DT_DOUBLE",
+            "expected dtype is \\w+ but found DT_DOUBLE",
+            "expected dtype is DT_DOUBLE",
+            "Expected both tensors to have same dtype, but found input DT_DOUBLE",
+            "found input DT_DOUBLE"
+          ],
+          "note": "DT_DOUBLE 主 issue 6005；has incorrect dtype 归 5315"
+        },
+        {
+          "name": "hardware_complex",
+          "type": "regex",
+          "category": "device not supported",
+          "issue": "https://gitcode.com/Ascend/pytorch/issues/5314",
+          "issue_rules": [
+            {
+              "regex": "Self dtype DT_COMPLEX\\w* should be in dtype support list",
+              "issue": "https://gitcode.com/Ascend/pytorch/issues/5315"
+            },
+            {
+              "regex": "has incorrect dtype DT_COMPLEX",
+              "issue": "https://gitcode.com/Ascend/pytorch/issues/5317"
+            },
+            {
+              "regex": "out cannot be DT_COMPLEX",
+              "issue": "https://gitcode.com/Ascend/pytorch/issues/5317"
+            },
+            {
+              "regex": "complex number type",
+              "issue": "https://gitcode.com/Ascend/pytorch/issues/5317"
+            },
+            {
+              "regex": "promoteType dtype DT_COMPLEX",
+              "issue": "https://gitcode.com/Ascend/pytorch/issues/5164"
+            }
+          ],
+          "regex": [
+            "not implemented for DT_COMPLEX\\w*",
             "not implemented for '(ComplexHalf|ComplexDouble|ComplexFloat)'",
             "BComplex32 has not been supported",
             "complex number type",
             "complex for input is not implemented",
-            "DT_(DOUBLE|COMPLEX\\w*) should be in dtype support list",
-            "self dtype \\[DT_(DOUBLE|COMPLEX\\w*)\\] should be in dtype support list",
-            "DT_(DOUBLE|COMPLEX\\w*) can't be cast to the desired output type",
-            "has incorrect dtype DT_(DOUBLE|COMPLEX\\w*)",
-            "promoteType dtype DT_(DOUBLE|COMPLEX\\w*)",
-            "Promote type DT_(DOUBLE|COMPLEX\\w*)",
-            "out cannot be DT_(DOUBLE|COMPLEX\\w*)",
-            "AICPU does not support DT_(DOUBLE|COMPLEX\\w*)",
-            "Double and Float",
+            "DT_COMPLEX\\w* should be in dtype support list",
+            "self dtype \\[DT_COMPLEX\\w*\\] should be in dtype support list",
+            "DT_COMPLEX\\w* can't be cast to the desired output type",
+            "has incorrect dtype DT_COMPLEX\\w*",
+            "promoteType dtype DT_COMPLEX\\w*",
+            "Promote type DT_COMPLEX\\w*",
+            "out cannot be DT_COMPLEX\\w*",
+            "AICPU does not support DT_COMPLEX\\w*",
+            "expected dtype is \\w+ but found DT_COMPLEX\\w*",
+            "expected dtype is DT_COMPLEX\\w*",
+            "Expected both tensors to have same dtype, but found input DT_COMPLEX\\w*",
+            "found input DT_COMPLEX\\w*"
+          ],
+          "note": "DT_COMPLEX 主 issue 5314；self dtype/incorrect dtype/out cannot 等按上游实际覆盖"
+        },
+        {
+          "name": "hardware_other_dtype",
+          "type": "regex",
+          "category": "device not supported",
+          "issue": "https://gitcode.com/Ascend/pytorch/issues/5151",
+          "issue_rules": [
+            {
+              "regex": "to be promotable but check failed",
+              "issue": "https://gitcode.com/Ascend/pytorch/issues/6056"
+            },
+            {
+              "regex": "DataType support list is",
+              "issue": "https://gitcode.com/Ascend/pytorch/issues/5317"
+            }
+          ],
+          "regex": [
             "to be promotable but check failed",
-            "expected dtype is \\w+ but found DT_(DOUBLE|COMPLEX\\w*)",
-            "expected dtype is DT_(DOUBLE|COMPLEX\\w*)",
-            "Expected both tensors to have same dtype, but found input DT_(DOUBLE|COMPLEX\\w*)",
-            "found input DT_(DOUBLE|COMPLEX\\w*)",
             "DataType support list is",
-            "All tensors must have the same dtype, got .*(double|Double)"
-          ]
+            "Double and Float",
+            "All tensors must have the same dtype, got .*(double|Double)",
+            "Type promoting not supported"
+          ],
+          "note": "double/complex 之外的类型提升类报错"
         },
         {
           "name": "hardware_contiguous",
           "type": "keywords",
           "category": "device not supported",
+          "issue": "https://gitcode.com/Ascend/pytorch/issues/6009",
           "keywords": [
             "contiguous operator only supported contiguous memory format",
             "Only contiguous_format or preserve_format is supported",
@@ -47,6 +120,7 @@
           "name": "hardware_dim_limit",
           "type": "keywords",
           "category": "cann not supported",
+          "issue": "https://gitcode.com/Ascend/pytorch/issues/6011",
           "keywords": [
             "cannot be larger than 8 dimensions"
           ]
@@ -62,6 +136,7 @@
           "type": "ops",
           "source": "disabled_ops.json",
           "category": "dtype not supported",
+          "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "group_log": "call {match} failed",
           "note": "日志含 call <op> failed（取最长）"
         },
@@ -69,6 +144,7 @@
           "name": "ops_aclnn_generic",
           "type": "regex",
           "category": "dtype not supported",
+          "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "regex": [
             "call aclnn\\w+ failed",
             "call aclnn\\w+"
@@ -79,6 +155,19 @@
           "name": "dtype_gap",
           "type": "keywords",
           "category": "dtype not supported",
+          "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
+          "issue_rules": [
+            {
+              "regex": "has incorrect dtype DT_(BFLOAT16|FLOAT16)",
+              "issue": "https://gitcode.com/Ascend/pytorch/issues/6056"
+            }
+          ],
+          "issues": {
+            "scalar_type:": "https://gitcode.com/Ascend/pytorch/issues/5139",
+            "dtype mismatch": "https://gitcode.com/Ascend/pytorch/issues/5150",
+            "Input type (": "https://gitcode.com/Ascend/pytorch/issues/5151",
+            "does not match weight dtype": "https://gitcode.com/Ascend/pytorch/issues/5151"
+          },
           "keywords": [
             "not implemented for DT_UINT16",
             "not implemented for DT_UINT32",
@@ -131,6 +220,15 @@
           "name": "cann_constraint",
           "type": "keywords",
           "category": "cann not supported",
+          "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
+          "issues": {
+            "requires rank > 0": "https://gitcode.com/Ascend/pytorch/issues/6058",
+            "interpolationMode": "https://gitcode.com/Ascend/pytorch/issues/5913",
+            "must be half, float, int or short or bfloat16": "https://gitcode.com/Ascend/pytorch/issues/5415",
+            "Integers to negative integer powers are not allowed": "https://gitcode.com/Ascend/pytorch/issues/5917",
+            "Autograd not support dtype": "https://gitcode.com/Ascend/pytorch/issues/5177",
+            "dtype are bool is not supported": "https://gitcode.com/Ascend/pytorch/issues/5317"
+          },
           "keywords": [
             "requires rank > 0",
             "interpolationMode",
