@@ -5,3 +5,7 @@ pytorch/
 out/
 __pycache__/
 *.pyc
+
+# 运行时从上游拉取的黑名单 conf（reconcile 输入快照）
+reports/upstream_conf/
+reports/upstream_conf*

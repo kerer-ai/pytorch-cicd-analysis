@@ -174,6 +174,7 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
     added_nids: set = set()
     pending_nids: set = set()
     annotated_nids: set = set()
+    filtered_count = 0
     for (nid, platform), (_stamp, c) in latest.items():
         log = (c.get("log") or "").strip()
         if not log:                            # 无日志无法匹配
@@ -186,67 +187,51 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
                 annotated.append({"nodeid": nid, "category": path_rule.category,
                                   "platform": platform})
             continue
-        # 2. 主判定：按 error_routing.json（以目标文件分组）决定 category 与落盘文件
+        # 2. 统一分类引擎：classify_by_rules 只查 routing（自包含，不依赖上游）
         rule = bc.classify_by_rules(nid, log, ops, api_names)
+
         if rule is None:
-            # 未命中路由规则：上游已有分组仅作提示，不自动加入，交人工确认
-            res = bc.classify_log(log, type_a_entries)
-            if nid not in pending_nids:
-                pending_nids.add(nid)
-                item = {"nodeid": nid, "log": log,
-                        "candidate_category": res.category}
-                if res.hit:
-                    item["upstream_file"] = res.source_file
-                pending.append(item)
+            # ⛔️ routing 全没命中：这条失败不属于黑名单机制的范围
+            # （flaky / fixture / 测试本身崩了）→ 过滤，不算 pending
+            filtered_count += 1
             continue
+
+        # ── 加入阈值判定（连续失败次数）─────────────────────────────
         cf, _ = bc.consecutive_tail(
             _statuses(series.get((nid, platform), [])), "failed")
         need = min(thresholds.get(rule.category, bc.ADD_THRESHOLD),
                    max(1, len(windows.get(platform, ()))))
         if cf < need:
-            continue
+            continue  # flaky，连续失败次数不够
         if nid in added_nids:
             continue
         added_nids.add(nid)
-        # 上游已有分组仅用于去重/校验：同文件命中则并入既有分组，异文件记为冲突
-        res = bc.classify_log(log, type_a_entries)
-        new_group = True
+
+        # ── RuleResult → 入队字段 ───────────────────────────────────
+        # routing groups[] 命中 → group_log = routing log[] 元素（= 上游 conf 真实元素）→ 归已有分组
+        # routing rules[] 命中  → group_log = None，rule.group 存在 → 结构型（ops_aclnn / api_aten）
         group_log = rule.group_log
-        category = rule.category
-        matched_by = rule.rule_name or "rule"
-        extra = {}
-        if res.hit and res.source_file == rule.target_file:
-            new_group = False
-            group_log = res.group_log
-            category = res.category
-            matched_by = "log"
-        elif res.hit:
-            extra["upstream_file"] = res.source_file
-            extra["routing_conflict"] = True
-        if rule.group:
-            extra["target_group"] = rule.group
-        # issue 优先级：temporary 目标分组 → 既有分组的多数 issue → 规则 issue → category 默认
-        up_issue = ""
-        if not new_group:
-            up_issue = bc.group_issue(type_a_entries, res.source_file, group_log)
+        target_group = rule.group
+        new_group = (group_log is None and target_group is None)  # 无真实 log 也无结构型 → 新分组（极少见）
+        matched_by = rule.rule_name if rule.rule_name else (
+            "issue_group" if target_group else "routing")
+
         add.append({
             "nodeid": nid,
             "target_file": rule.target_file,
             "log": log,
             "group_log": group_log,
-            "category": category,
+            "category": rule.category,
             "cann": bc.compose_cann({
                 p: latest[(nid, p)][1].get("log", "")
                 for p in PLATFORMS if (nid, p) in latest
             }),
-            "issue": (rule.group or {}).get("issue")
-                     or up_issue
-                     or rule.issue
-                     or bc.ISSUE_BY_CATEGORY.get(category, ""),
+            "issue": rule.issue,
             "new_group": new_group,
             "matched_by": matched_by,
-            **extra,
+            **({"target_group": target_group} if target_group else {}),
         })
+    judge_add.filtered_count = filtered_count
     return add, pending, annotated
 
 

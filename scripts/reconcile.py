@@ -258,72 +258,210 @@ def _window_text(windows) -> str:
     return " / ".join(f"{p}:{windows[p]}" for p in sorted(windows))
 
 
+def _module_of(nodeid: str) -> str:
+    """从 nodeid 提取 .py 文件路径（用于聚合视图）。"""
+    import re as _re
+    m = _re.search(r"(test/[^:]+\.py)", nodeid)
+    return m.group(1) if m else nodeid.split("::")[0]
+
+
+def _top_count(items, key_fn, top_n=10):
+    """聚合统计并返回 (label, count) 列表，按 count 降序。"""
+    from collections import Counter as _C
+    c = _C(key_fn(i) for i in items)
+    return c.most_common(top_n)
+
+
+def _fmt_num(n: int) -> str:
+    """千分位"""
+    return f"{n:,}"
+
+
 def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
                       patch_info=None, join_windows=None, patrol_runs=0,
                       log_changes=None):
-    lines = [
-        "## 黑名单自动对账候选", "",
-        f"- 黑名单全集 U（上游 conf 运行时构建）: {u_size}",
-        f"- 加入线窗口（{bc.RUN_LOOKBACK_DAYS} 天内最多 {bc.RECENT_RUNS} 次全量 run）: "
-        f"{_window_text(join_windows)}，"
-        f"阈值连续 failed≥{bc.ADD_THRESHOLD}（不足时按实际轮次）",
-        f"- 删减线（本次触发的 blacklist-test）: {patrol_runs} 轮，"
-        f"阈值本次通过（REMOVE_THRESHOLD={bc.REMOVE_THRESHOLD}）",
-        f"- add: {len(add)}", f"- remove: {len(remove)}",
-        f"- move_passed（仅补平台通过标注，失败条目保留）: {len(moved)}", f"- new_class_pending: {len(pending)}",
-        f"- 日志与分组不一致（需复核）: {len(log_changes or [])}",
-        f"- 仅标注不加入（CUDA专属 / 滞后解耦文件）: {len(annotated)}", "",
+    """决策者可在 30s 内读懂的对账报告。
+
+    设计原则：
+      1. 头部摘要卡（1 屏内读完）：净变更、自动应用率、补丁大小、人工待处理量
+      2. 风险信号面板：自动检测系统性异常（XML 生成异常、pending 爆炸等）
+      3. 聚合视图：category / group_log / .py module Top N 分布
+      4. 完整明细 -> candidates.json（summary.md 只保留 Top 20 样本）
+      5. 控制 summary.md 体量在 ~200 行、几十 KB，避免 GitHub step summary 截断
+    """
+    lines = []
+    add_n, rem_n, mv_n, pen_n, lc_n, ann_n = (
+        len(add), len(remove), len(moved), len(pending),
+        len(log_changes or []), len(annotated),
+    )
+    net = add_n - rem_n
+
+    # ---- 头部摘要卡 ----
+    lines += ["## 黑名单自动对账报告", ""]
+    lines += [
+        "| 指标 | 值 |",
+        "|------|-----|",
+        f"| 黑名单全集 U | {_fmt_num(u_size)} |",
+        f"| 加入线窗口 | {_window_text(join_windows)} × 阈值 failed≥{bc.ADD_THRESHOLD} |",
+        f"| 删减线窗口 | blacklist-test × {patrol_runs} 轮，阈值 本次通过 |",
+        f"| **加入** | **+{_fmt_num(add_n)}** |",
+        f"| **删减** | **-{_fmt_num(rem_n)}** |",
+        f"| **净变更** | **{net:+}** |",
+        f"| 平台通过迁移 | +{_fmt_num(mv_n)} （仅补标注，失败条目保留） |",
+        f"| 自动应用率 | 补丁自动应用 add={patch_info['applied_adds'] if patch_info else '-'} / "
+        f"remove={patch_info['applied_removes'] if patch_info else '-'} |",
+        f"| 新建分组 | {patch_info.get('new_groups', 0) if patch_info else 0} |",
+        f"| 人工待处理 | pending {_fmt_num(pen_n)} · log_changed {_fmt_num(lc_n)} |",
+        f"| 仅标注不加入 | {_fmt_num(ann_n)} |",
     ]
-    if patch_info is not None:
+    lines += [""]
+
+    # ---- 风险信号面板（自动检测）----
+    warnings = []
+    infos = []
+    if patch_info:
+        pb = patch_info.get("patch_bytes", 0)
+        if pb > 500_000:
+            warnings.append(f"补丁 {_fmt_num(pb)} bytes（>500KB），量异常大，建议分批应用")
+    if rem_n > 0:
+        xml_missing = sum(1 for r in remove if "No testcase in XML" in r.get("reason", ""))
+        ratio = xml_missing / rem_n
+        if ratio > 0.3:
+            # 找出贡献最多 XML missing 的 .py 文件
+            bad_modules = _top_count(
+                [r for r in remove if "No testcase in XML" in r.get("reason", "")],
+                lambda r: _module_of(r["nodeid"]), top_n=3,
+            )
+            top = "、".join(f"{m} ({_fmt_num(c)})" for m, c in bad_modules)
+            warnings.append(
+                f"删减中 {_fmt_num(xml_missing)} 条（{ratio:.0%}）是"
+                f"'用例不存在'，疑似上游 XML 生成异常。集中在 {top}"
+            )
+    if pen_n > (add_n + rem_n) * 0.5:
+        warnings.append(
+            f"pending 新失败 {_fmt_num(pen_n)} 条 > 加入+删减总和的 50%，"
+            f"自动分类覆盖 < {(add_n+rem_n)/pen_n:.0%}，建议人工介入下一轮"
+        )
+    if add_n > 0:
+        new_grp = sum(1 for a in add if a.get("new_group"))
+        if new_grp / add_n > 0.5:
+            infos.append(
+                f"加入侧 {_fmt_num(new_grp)}/{_fmt_num(add_n)}（{new_grp/add_n:.0%}）"
+                f"是新建分组，不是往老分组追加"
+            )
+    if warnings:
+        lines += ["### ⚠️ 风险信号", ""]
+        for w in warnings:
+            lines.append(f"- ⚠️ {w}")
+        lines += [""]
+    if infos:
+        lines += ["### ℹ️ 提示", ""]
+        for i in infos:
+            lines.append(f"- ℹ️ {i}")
+        lines += [""]
+
+    if patch_info:
         lines += [
-            f"- 补丁: `{patch_info['patch']}` ({patch_info['patch_bytes']} bytes, "
-            f"已应用 add={patch_info['applied_adds']}, remove={patch_info['applied_removes']}, "
-            f"新建分组={patch_info.get('new_groups', 0)})",
+            "### 📦 补丁",
+            "",
+            f"- 路径：`{patch_info['patch']}`",
+            f"- 大小：{_fmt_num(patch_info['patch_bytes'])} bytes",
+            f"- 自动应用 add：{_fmt_num(patch_info['applied_adds'])}",
+            f"- 自动应用 remove：{_fmt_num(patch_info['applied_removes'])}（含 platform 侧同步清理）",
+            f"- 自动应用 move：{_fmt_num(patch_info['applied_moves'])}",
+            f"- 新建分组：{patch_info.get('new_groups', 0)}",
+            f"- 跳过（需人工）：add {_fmt_num(len(patch_info['skipped_adds']))}，"
+            f"remove {_fmt_num(len(patch_info.get('skipped_removes', [])))}",
+            "",
+            "应用方式：在上游仓库根目录 `git apply -p1 <patch>`。",
+            "本仓库不落盘黑名单。",
+            "",
         ]
-        if patch_info["skipped_adds"]:
-            lines.append(f"- 未能定位 log 分组、需人工处理: {len(patch_info['skipped_adds'])}")
-        if patch_info.get("skipped_removes"):
-            lines.append(f"- 位于 running_skiped、补丁未自动改写、需人工处理: "
-                         f"{len(patch_info['skipped_removes'])}")
-        lines += ["", "本仓库不落盘黑名单；补丁请在上游仓库根目录 `git apply -p1 <patch>` 应用。", ""]
-    else:
-        lines += ["", "本仓库不落盘黑名单；候选请人工应用回上游 `Ascend/pytorch` ci-test 分支 conf。", ""]
+
+    # ---- 加入侧聚合 ----
     if add:
-        lines.append("### 建议加入")
-        for i in add:
-            if i.get("target_group"):
-                how = "指定分组"
-            else:
-                how = "新建分组" if i.get("new_group") else "已有分组"
-            conflict = ""
-            if i.get("routing_conflict"):
-                conflict = f"，上游原归入 `{i.get('upstream_file')}`（冲突待确认）"
-            lines.append(f"- `{i['nodeid']}` -> {i['category']} "
-                         f"(`{i['target_file']}`, {how}, "
-                         f"匹配={i.get('matched_by', 'log')}{conflict})")
-        lines.append("")
-    if annotated:
-        lines.append("### 仅标注不加入")
-        for i in annotated:
-            lines.append(f"- `{i['nodeid']}` -> {i['category']}")
-        lines.append("")
+        lines += ["### ✅ 加入侧聚合", ""]
+        lines += ["**按 category**", ""]
+        lines += ["| category | 数量 | 占比 |", "|----------|-----:|-----:|"]
+        for k, v in _top_count(add, lambda a: a.get("category", "?"), top_n=10):
+            lines.append(f"| {k} | {_fmt_num(v)} | {v/add_n:.0%} |")
+        lines += [""]
+        lines += ["**按 target_file**", ""]
+        lines += ["| 目标文件 | 数量 |", "|----------|-----:|"]
+        for k, v in _top_count(add, lambda a: a.get("target_file", "?"), top_n=10):
+            lines.append(f"| `{k}` | {_fmt_num(v)} |")
+        lines += [""]
+        lines += ["**按 group_log Top 10（错误指纹）**", ""]
+        lines += ["| group_log | 数量 |", "|-----------|-----:|"]
+        for k, v in _top_count(add, lambda a: (a.get("group_log") or "—")[:80], top_n=10):
+            lines.append(f"| `{k}` | {_fmt_num(v)} |")
+        lines += [""]
+        lines += ["**按 .py module Top 10（哪些测试文件新增最多）**", ""]
+        lines += ["| .py file | 新增数 |", "|----------|------:|"]
+        for k, v in _top_count(add, lambda a: _module_of(a["nodeid"]), top_n=10):
+            lines.append(f"| `{k}` | {_fmt_num(v)} |")
+        lines += [""]
+
+    # ---- 删减侧聚合 ----
     if remove:
-        lines.append("### 建议删减")
-        for i in remove:
-            lines.append(f"- `{i['nodeid']}` ({i['source_file']}) {i['reason']}")
-        lines.append("")
+        lines += ["### ❌ 删减侧聚合", ""]
+        lines += ["**按 reason**", ""]
+        lines += ["| 原因 | 数量 | 占比 |", "|------|-----:|-----:|"]
+        for k, v in _top_count(remove, lambda r: r.get("reason", "?"), top_n=10):
+            lines.append(f"| {k} | {_fmt_num(v)} | {v/rem_n:.0%} |")
+        lines += [""]
+        lines += ["**按 source_file**", ""]
+        lines += ["| 源文件 | 数量 |", "|--------|-----:|"]
+        for k, v in _top_count(remove, lambda r: r.get("source_file", "?"), top_n=10):
+            lines.append(f"| `{k}` | {_fmt_num(v)} |")
+        lines += [""]
+        lines += ["**按 .py module Top 10（哪些测试文件消失最多）**", ""]
+        lines += ["| .py file | 删减数 |", "|----------|------:|"]
+        for k, v in _top_count(remove, lambda r: _module_of(r["nodeid"]), top_n=10):
+            lines.append(f"| `{k}` | {_fmt_num(v)} |")
+        lines += [""]
+
+    # ---- 平台迁移 ----
     if moved:
-        lines.append("### 平台通过迁移")
-        for i in moved:
-            lines.append(f"- `{i['nodeid']}` -> {i['platform']}")
-        lines.append("")
-    if log_changes:
-        lines.append("### 日志与分组不一致（需人工复核）")
-        for i in log_changes:
-            lines.append(f"- `{i['nodeid']}` ({i['platform']}, "
-                         f"{i['source_file']}/{i['category']}) 本次失败日志不再命中"
-                         f"原分组，原问题可能已消失，确认后重新归类")
-        lines.append("")
+        from collections import Counter
+        pc = Counter(m.get("platform", "?") for m in moved)
+        lines += ["### ↔️ 平台通过迁移", ""]
+        lines += ["| platform | 数量 |", "|-----------|-----:|"]
+        for p, c in sorted(pc.items()):
+            lines.append(f"| {p} | {_fmt_num(c)} |")
+        lines += [""]
+
+    # ---- 人工待处理（只报规模，明细在 candidates.json）----
+    if pending or log_changes:
+        lines += ["### 🔧 人工待处理", ""]
+        if pending:
+            lines.append(f"- **new_class_pending**：{_fmt_num(len(pending))} 条新失败，现有路由规则无法自动归类，需人工判定后加入对应 conf 分组")
+        if log_changes:
+            lines.append(f"- **log_changed**：{_fmt_num(len(log_changes))} 条，本次失败日志不再命中原分组，原问题可能已消失，需人工确认后重新归类")
+        lines += [""]
+
+    # ---- 仅标注不加入 ----
+    if annotated:
+        lines += ["### 🏷️ 仅标注不加入（CUDA 专属 / 滞后解耦文件）", ""]
+        for a in annotated[:20]:
+            lines.append(f"- `{a['nodeid']}` -> {a.get('category', '?')}")
+        if len(annotated) > 20:
+            lines.append(f"- …共 {_fmt_num(len(annotated))} 条，完整明细见 candidates.json")
+        lines += [""]
+
+    # ---- 附录：Top 20 样本 ----
+    if add:
+        lines += ["### 📎 附录：加入 Top 20 样本（完整明细见 candidates.json）", ""]
+        for a in add[:20]:
+            how = "指定分组" if a.get("target_group") else ("新建分组" if a.get("new_group") else "已有分组")
+            lines.append(f"- `{a['nodeid']}` → {a.get('category','?')} `{a.get('target_file','')}` · {how}")
+        lines += [""]
+    if remove:
+        lines += ["### 📎 附录：删减 Top 20 样本（完整明细见 candidates.json）", ""]
+        for r in remove[:20]:
+            lines.append(f"- `{r['nodeid']}` ← `{r.get('source_file','')}` · {r.get('reason','')}")
+        lines += [""]
+
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "summary.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))

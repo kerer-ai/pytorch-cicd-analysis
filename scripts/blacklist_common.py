@@ -476,28 +476,94 @@ def compare_failure_log(message: str, expected_logs: Optional[List[str]]) -> str
 
 def classify_by_rules(nodeid: str, message: str, ops: Optional[List[str]] = None,
                       api_names: Optional[List[str]] = None) -> Optional[RuleResult]:
-    """按 error_routing.json 的 files 顺序做主判定：命中即返回目标文件与 category。
+    """按 error_routing.json 做主判定：命中即返回 RuleResult，全没命中返回 None。
 
-    files 的 key 顺序即优先级；同一文件内按 rules 顺序匹配。未命中返回 None。
-    addable=false 的文件（temporary/running_skiped/platform）只登记用途，
-    不参与新分组路由，直接跳过。
-    新分组用 rule.group_log（{match} 替换为命中内容）作为 log 元素。
+    匹配源（routing 自包含，不依赖上游 conf 运行时拉取）::
+
+      1. routing files[].groups[] — 上游 conf dtype/hardware entry 的完整镜像
+         （131 条 groups，log[] 原样搬，xxx → {dtype} 占位符，含 | 同时出现语义）
+
+      2. routing files[].rules[] — 结构型规则（ops_aclnn / api_aten_temporary）
+         从 disabled_ops.json / disabled_api_aten.json 读名单，匹配算子名 / API 名
+
+    核心约束：
+      • 只有 routing 里已有的 groups[] 才是合法分类依据
+      • 不造新 entry，仅限 routing 和 disabled 名单归类
+      • files key 顺序 = 优先级（hardware → dtype → temporary → platform_passed_diff）
+      • 同一 file 内 groups[] 先于 rules[]（log 匹配比结构型更精确）
     """
     message = message or ""
-    for filename, target in load_routing().get("files", {}).items():
+    routing = load_routing()
+
+    for filename, target in routing.get("files", {}).items():
         if target.get("addable", True) is False:
             continue
         default_category = target.get("category", "")
+
+        # ── groups[]：上游 conf 镜像 + 手写 sparse ──────────────────────
+        matched = _match_groups(target.get("groups", []) or [], message,
+                                ops, api_names)
+        if matched is not None:
+            group_name, issue, cond = matched
+            # cond 就是 routing 的 log[] 元素（= 上游 conf 真实 log 元素）
+            return RuleResult(default_category, filename, cond, True,
+                              group_name, None, issue)
+
+        # ── rules[]：结构型（ops / api_aten） ──────────────────────────
         for rule in target.get("rules", []):
-            matched = _match_rule(rule, message, ops, api_names)
-            if matched:
-                return _rule_hit(rule, matched, filename, default_category, message)
+            typ = rule.get("type")
+            if typ in ("ops", "api_aten"):
+                matched = _match_rule(rule, message, ops, api_names)
+                if matched:
+                    issue = rule.get("issue", "") or \
+                            (rule.get("group") or {}).get("issue", "")
+                    return RuleResult(rule.get("category") or default_category,
+                                      filename, None, True,
+                                      rule.get("name", ""), rule.get("group"),
+                                      issue)
+
     return None
+
+
+def _match_groups(groups: list, message: str, ops, api_names):
+    """遍历 groups[]，返回第一条命中的 (group_name, issue, matched_cond) 或 None。"""
+    for g in groups:
+        name = g.get("name", "")
+        issue = g.get("issue", "")
+        for cond in g.get("log", []) or []:
+            if _match_log_cond(cond, message, ops, api_names):
+                return (name, issue, cond)
+    return None
+
+
+def _match_log_cond(cond, message, ops, api_names) -> bool:
+    """一条 group.log 条件是否命中日志。
+
+    条件只能是 str（上游 conf 的 log 元素，含占位符 `{xxx}`）：
+      - 无占位符：
+        * 无 `|` → 子串包含（_element_in_message 单片段）
+        * 含 `|` → 按 `|` 拆多段，全部同时出现才算命中（上游原生语义）
+      - 含 `{xxx}` 占位符（上游维护者用 xxxx 作通配，routing 统一转成 {xxx}）：
+        * `{dtype}` / `{op}` / `{var}` → 任意正则转 `.*`
+        * 含 `|` 先按 `|` split，每段单独转 regex，全部命中才算 True
+    """
+    if not isinstance(cond, str):
+        return False
+    has_placeholder = bool(re.search(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}", cond))
+    if not has_placeholder:
+        return _element_in_message(cond, message)
+    # 含占位符：转 regex 匹配
+    segments = cond.split("|")
+    for seg in segments:
+        pattern = re.sub(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}", r".*", seg.strip())
+        if not re.search(pattern, message):
+            return False
+    return True
 
 
 def _match_rule(rule: dict, message: str, ops: Optional[List[str]],
                 api_names: Optional[List[str]]) -> Optional[str]:
-    """按 rule.type 匹配日志，返回命中内容（供 group_log 的 {match} 使用）。"""
+    """旧 schema rules[] 的匹配（供 ops / api_aten / regex / keywords 兼容）。"""
     typ = rule.get("type")
     if typ == "keywords":
         for kw in rule.get("keywords", []):
@@ -516,27 +582,6 @@ def _match_rule(rule: dict, message: str, ops: Optional[List[str]],
         op_list = ops if ops is not None else load_ops(source=rule.get("source"))
         return match_ops(message, op_list)
     return None
-
-
-def _rule_hit(rule: dict, matched: str, filename: str,
-              default_category: str, message: str = "") -> RuleResult:
-    """把规则命中项转成 RuleResult；category 取规则覆盖值，否则用文件默认值。
-
-    issue 解析顺序：issue_rules（按正则细分问题）→ issues（keyword 精确映射）
-    → rule.issue；都未配置时留空，由调用方回退 category 默认 issue。
-    """
-    group_log = (rule.get("group_log") or "{match}").replace("{match}", matched)
-    issue = rule.get("issue", "")
-    for spec in rule.get("issue_rules") or []:
-        pattern = spec.get("regex", "")
-        if pattern and re.search(pattern, message or ""):
-            issue = spec.get("issue", issue)
-            break
-    else:
-        issue = (rule.get("issues") or {}).get(matched, issue)
-    return RuleResult(rule.get("category") or default_category, filename,
-                      group_log, True, rule.get("name", ""), rule.get("group"),
-                      issue)
 
 
 def group_issue(type_a_entries, filename: str, group_log: str) -> str:
@@ -581,23 +626,17 @@ def _element_in_message(element: str, message: str) -> bool:
 
 
 def classify_log(log: str, type_a_entries: List[Tuple[str, List[dict]]]) -> ClassifyResult:
-    """三档匹配：1) log 元素整串相等；2) 片段全部包含（取最长命中）；
-    3) §5 词表规则粗分。
+    """单档匹配：上游 conf TYPE_A 的某条 log 元素是否是这条失败日志的子串。
 
-    conf 的 log 是数组，一个元素代表一条观测到的错误；元素用 `|` 连接片段时，
-    要求这些片段同时出现在同一条失败日志里。
+    上游 conf 的 log[] 每个元素是一条从真实失败日志中提取的片段；
+    含 `|` 的元素表示多条子片段**必须同时出现**才算匹配。
+
+    多条上游 entry 同时命中时，取 log 元素最长的那条（避免短片段 `DT_UINT16`
+    抢占更具体的 `"not implemented for DT_UINT16"` 分组）。
     """
     log = (log or "").strip()
     if not log:
         return ClassifyResult("", False)
-    # 1. 整串相等
-    for filename, entries in type_a_entries:
-        for ent in entries:
-            for item in normalize_logs(ent.get("log")):
-                if item.strip() == log:
-                    return ClassifyResult(ent.get("category", ""), True,
-                                          filename, item.strip())
-    # 2. 片段包含：取命中元素最长的一条，避免短片段抢占更具体的分组
     best: Optional[Tuple[int, str, str, str]] = None
     for filename, entries in type_a_entries:
         for ent in entries:
@@ -608,12 +647,6 @@ def classify_log(log: str, type_a_entries: List[Tuple[str, List[dict]]]) -> Clas
                         best = cand
     if best is not None:
         return ClassifyResult(best[2], True, best[1], best[3])
-    # 2. 规则粗分（候选 category，标记为新类待人工确认）
-    low = log.lower()
-    for keywords, cat in WORD_TABLE:
-        for kw in keywords:
-            if kw.lower() in low:
-                return ClassifyResult(cat, False)
     return ClassifyResult("", False)
 
 
