@@ -425,31 +425,16 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
     if remove:
         lines += ["### ❌ 删减侧聚合", ""]
         lines += ["**按 reason**", ""]
-        lines += ["| 原因 | 数量 | 占比 | 可信度 |", "|------|-----:|-----:|--------|"]
+        lines += ["| 原因 | 数量 | 占比 |", "|------|-----:|-----:|"]
         for k, v in _top_count(remove, lambda r: r.get("reason", "?"), top_n=10):
-            trust = {
-                "双平台连续通过": "✅ 高（本次 blacklist-test 实跑）",
-                "双平台无需看护（passed/skipped）": "✅ 高",
-                "用例不存在（No testcase in XML）": "⚠️ 需确认（可能是上游 XML 生成异常）",
-            }.get(k, "—")
-            lines.append(f"| {k} | {_fmt_num(v)} | {v/rem_n:.0%} | {trust} |")
+            lines.append(f"| {k} | {_fmt_num(v)} | {v/rem_n:.0%} |")
         lines += [""]
-        lines += ["**为什么会出现用例不存在标记**", ""]
-        lines += [
-            "blacklist-test run 的 test-reports 里，某个 nodeid 的 status=error 且 message 包含",
-            "`No testcase in XML`，说明上游 XML 生成脚本没产出这个用例的定义。两种可能：",
-            "",
-            "1. **测试文件真的被改名/删除了** → 可以安全删黑名单",
-            "2. **上游 XML 生成脚本的 bug**（如之前 run #35 的 test_binary_ufuncs.py 漏了 XML）→",
-            "   不是用例消失，是生成器坏了，不能删黑名单",
-            "",
-            "→ reconcile 引擎**无法自动区分这两种情况**，全部放进 patch 里，",
-            "人工应用前需要抽查几个高集中模块（如 run #35 的 test_binary_ufuncs.py）确认。",
-            "",
-            "→ 注：running_skiped_testcases.json 里的 remove **不在 patch 里**（结构复杂易改错），",
-            f"   当前 run 共 {_fmt_num(len(patch_info.get('skipped_removes', [])))} 条 skipped_remove 需人工处理。" if patch_info else "",
-            "",
-        ]
+        if patch_info and patch_info.get("skipped_removes"):
+            lines += [
+                "**注**：`running_skiped_testcases.json` 里的 remove（",
+                f"{_fmt_num(len(patch_info['skipped_removes']))} 条）不在 patch 里，需手动处理。",
+                "",
+            ]
         lines += [""]
         lines += ["**按 source_file**", ""]
         lines += ["| 源文件 | 数量 |", "|--------|-----:|"]
