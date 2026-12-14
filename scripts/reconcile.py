@@ -62,15 +62,29 @@ def _apply_adds(data, filename: str, adds: list):
     applied, skipped, created = 0, [], 0
     for a in adds:
         glog = (a.get("group_log") or "").strip()
-        ent = by_log.get(glog)
+        matched_op = a.get("matched_op")
+        ent = by_log.get(glog) if glog else None
         if ent is None:
-            if not (a.get("new_group") and glog):
+            if a.get("new_group") and matched_op:
+                # ops_aclnn 结构型命中：创建新 entry，log[] 为空（引擎不造 log 字符串）
+                # 按 category 二次去重（同一个算子只建一条 entry，多个 nodeid 共用）
+                ent = None
+                for e in data:
+                    if e.get("category") == a.get("category", ""):
+                        ent = e
+                        break
+                if ent is None:
+                    ent = {"log": [], "category": a.get("category", ""), "nodeids": {}}
+                    data.append(ent)
+                    created += 1
+            elif a.get("new_group") and glog:
+                ent = {"log": [glog], "category": a.get("category", ""), "nodeids": {}}
+                data.append(ent)
+                by_log[glog] = ent
+                created += 1
+            else:
                 skipped.append(a["nodeid"])
                 continue
-            ent = {"log": [glog], "category": a.get("category", ""), "nodeids": {}}
-            data.append(ent)
-            by_log[glog] = ent
-            created += 1
         nodeids = ent.setdefault("nodeids", {})
         if a["nodeid"] in nodeids:
             continue

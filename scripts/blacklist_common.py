@@ -314,11 +314,12 @@ def build_index(config_dir: str) -> dict:
 class RuleResult:
     category: str                       # 来自 error_routing.json 的 category
     target_file: Optional[str] = None   # 新建分组要写入的 conf 文件（仅 addable 时有效）
-    group_log: Optional[str] = None     # 新分组的 log 元素
+    group_log: Optional[str] = None     # 命中 groups[] 时 = routing log[] 元素；结构型规则 = None
     addable: bool = False               # True=可自动新建分组；False=仅标注
     rule_name: str = ""                 # 命中的规则名（error_routing.json 的 name）
     group: Optional[dict] = None        # temporary 等按分组写入时的目标分组描述
     issue: str = ""                     # 命中的规则 issue（新分组用）
+    matched_op: Optional[str] = None    # ops_aclnn 结构型命中时 = 被命中的算子短名（如 "VarMean"）
 
 
 def load_ops(conf_dir: Optional[str] = None, source: Optional[str] = None) -> List[str]:
@@ -517,6 +518,13 @@ def classify_by_rules(nodeid: str, message: str, ops: Optional[List[str]] = None
                 if matched:
                     issue = rule.get("issue", "") or \
                             (rule.get("group") or {}).get("issue", "")
+                    # ops_aclnn 命中 → category 按算子名细分："aclnnVarMean not supported"
+                    if typ == "ops":
+                        op_full = matched  # match_ops 返回 disabled_ops.json 里的完整算子名
+                        category = f"{op_full} not supported"
+                        return RuleResult(category, filename, None, True,
+                                          rule.get("name", ""), None, issue,
+                                          matched_op=op_full)
                     return RuleResult(rule.get("category") or default_category,
                                       filename, None, True,
                                       rule.get("name", ""), rule.get("group"),
