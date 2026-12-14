@@ -207,12 +207,20 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
             continue
         added_nids.add(nid)
 
+        # ── 结构型命中但无真实 log 也无 group 定位 → 过滤 ────────────
+        # 典型场景：ops_aclnn 命中 disabled_ops.json 的算子名，
+        # 但上游 dtype_unsupported 里没有对应 log[] entry → 引擎无法定位到哪个已有分组
+        # 这种失败应该等上游维护者在上游 conf 加好 entry 后，下次 reconcile 自动并入
+        if rule.group_log is None and rule.group is None:
+            filtered_count += 1
+            continue
+
         # ── RuleResult → 入队字段 ───────────────────────────────────
         # routing groups[] 命中 → group_log = routing log[] 元素（= 上游 conf 真实元素）→ 归已有分组
-        # routing rules[] 命中  → group_log = None，rule.group 存在 → 结构型（ops_aclnn / api_aten）
+        # routing rules[] api_aten_temporary 命中 → group 存在 → 归 temporary 的 issue 分组
         group_log = rule.group_log
         target_group = rule.group
-        new_group = (group_log is None and target_group is None)  # 无真实 log 也无结构型 → 新分组（极少见）
+        new_group = (group_log is None and target_group is None)  # 上面已 continue，此分支永不触发
         matched_by = rule.rule_name if rule.rule_name else (
             "issue_group" if target_group else "routing")
 
