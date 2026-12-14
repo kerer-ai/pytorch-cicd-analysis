@@ -364,17 +364,36 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
         lines += [
             "### 📦 补丁",
             "",
-            f"- 路径：`{patch_info['patch']}`",
+            f"- 路径：`{os.path.basename(patch_info['patch'])}`",
             f"- 大小：{_fmt_num(patch_info['patch_bytes'])} bytes",
             f"- 自动应用 add：{_fmt_num(patch_info['applied_adds'])}",
             f"- 自动应用 remove：{_fmt_num(patch_info['applied_removes'])}（含 platform 侧同步清理）",
-            f"- 自动应用 move：{_fmt_num(patch_info['applied_moves'])}",
+            f"- 自动应用 move（平台通过标注）：{_fmt_num(patch_info['applied_moves'])}",
             f"- 新建分组：{patch_info.get('new_groups', 0)}",
             f"- 跳过（需人工）：add {_fmt_num(len(patch_info['skipped_adds']))}，"
             f"remove {_fmt_num(len(patch_info.get('skipped_removes', [])))}",
             "",
-            "应用方式：在上游仓库根目录 `git apply -p1 <patch>`。",
-            "本仓库不落盘黑名单。",
+            "**应用方式**（在上游仓库执行，不在本仓库）：",
+            "",
+            "```bash",
+            "# 1. clone 上游仓库（本仓库是独立分析仓库，不存黑名单副本）",
+            "git clone git@code.com:Ascend/pytorch.git",
+            "cd pytorch && git checkout ci-test",
+            "",
+            "# 2. 下载本 run 的 blacklist_update.patch（从 GitHub artifacts 里取）",
+            "#    放到 Ascend/pytorch 仓库根目录",
+            "",
+            "# 3. 应用补丁",
+            "git apply -p1 < blacklist_update.patch",
+            "",
+            "# 4. 检查 diff，确认没问题后提交",
+            "git diff .github/config/blacklist_testccases/conf/",
+            "git add .github/config/blacklist_testccases/conf/",
+            'git commit -m "chore(blacklist): reconcile run no.xxx"',
+            "git push",
+            "```",
+            "",
+            "**本仓库不写入黑名单本体**，只产 patch 供上游应用。",
             "",
         ]
 
@@ -406,9 +425,31 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
     if remove:
         lines += ["### ❌ 删减侧聚合", ""]
         lines += ["**按 reason**", ""]
-        lines += ["| 原因 | 数量 | 占比 |", "|------|-----:|-----:|"]
+        lines += ["| 原因 | 数量 | 占比 | 可信度 |", "|------|-----:|-----:|--------|"]
         for k, v in _top_count(remove, lambda r: r.get("reason", "?"), top_n=10):
-            lines.append(f"| {k} | {_fmt_num(v)} | {v/rem_n:.0%} |")
+            trust = {
+                "双平台连续通过": "✅ 高（本次 blacklist-test 实跑）",
+                "双平台无需看护（passed/skipped）": "✅ 高",
+                "用例不存在（No testcase in XML）": "⚠️ 需确认（可能是上游 XML 生成异常）",
+            }.get(k, "—")
+            lines.append(f"| {k} | {_fmt_num(v)} | {v/rem_n:.0%} | {trust} |")
+        lines += [""]
+        lines += ["**为什么会出现用例不存在标记**", ""]
+        lines += [
+            "blacklist-test run 的 test-reports 里，某个 nodeid 的 status=error 且 message 包含",
+            "`No testcase in XML`，说明上游 XML 生成脚本没产出这个用例的定义。两种可能：",
+            "",
+            "1. **测试文件真的被改名/删除了** → 可以安全删黑名单",
+            "2. **上游 XML 生成脚本的 bug**（如之前 run #35 的 test_binary_ufuncs.py 漏了 XML）→",
+            "   不是用例消失，是生成器坏了，不能删黑名单",
+            "",
+            "→ reconcile 引擎**无法自动区分这两种情况**，全部放进 patch 里，",
+            "人工应用前需要抽查几个高集中模块（如 run #35 的 test_binary_ufuncs.py）确认。",
+            "",
+            "→ 注：running_skiped_testcases.json 里的 remove **不在 patch 里**（结构复杂易改错），",
+            f"   当前 run 共 {_fmt_num(len(patch_info.get('skipped_removes', [])))} 条 skipped_remove 需人工处理。" if patch_info else "",
+            "",
+        ]
         lines += [""]
         lines += ["**按 source_file**", ""]
         lines += ["| 源文件 | 数量 |", "|--------|-----:|"]
@@ -431,14 +472,28 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
             lines.append(f"| {p} | {_fmt_num(c)} |")
         lines += [""]
 
-    # ---- 人工待处理（只报规模，明细在 candidates.json）----
-    if pending or log_changes:
-        lines += ["### 🔧 人工待处理", ""]
+    # ---- 人工待处理（不在 patch 里，需人工介入）----
+    if pending or log_changes or (patch_info and patch_info.get("skipped_adds")) or (patch_info and patch_info.get("skipped_removes")):
+        lines += ["### 🔧 人工待处理（不在 patch 里）", ""]
+        lines += ["| 类别 | 数量 | 含义 | 处理方式 |", "|------|-----:|------|---------|"]
         if pending:
-            lines.append(f"- **new_class_pending**：{_fmt_num(len(pending))} 条新失败，现有路由规则无法自动归类，需人工判定后加入对应 conf 分组")
+            lines.append(f"| **new_class_pending** | {_fmt_num(len(pending))} | 新失败，routing 未命中任何规则 → 已被引擎过滤（不属于不支持范围） | 通常忽略；如果确认某条应该加黑名单，在上游 conf 加 entry 后重跑 |")
         if log_changes:
-            lines.append(f"- **log_changed**：{_fmt_num(len(log_changes))} 条，本次失败日志不再命中原分组，原问题可能已消失，需人工确认后重新归类")
+            lines.append(f"| **log_changed** | {_fmt_num(len(log_changes))} | 本次失败日志不再命中原分组，原问题可能已消失 | 抽查确认后手动删 nodeid 或重新归类 |")
+        if patch_info and patch_info.get("skipped_adds"):
+            lines.append(f"| **skipped_adds** | {_fmt_num(len(patch_info['skipped_adds']))} | 引擎识别到了 add 候选但没自动入 patch（通常是 running_skiped_testcases.json 结构复杂） | 手动加入上游 conf |")
+        if patch_info and patch_info.get("skipped_removes"):
+            lines.append(f"| **skipped_removes** | {_fmt_num(len(patch_info['skipped_removes']))} | running_skiped_testcases.json 里的 remove（结构复杂，补丁易改错） | 手动从 running_skiped 删除对应 nodeid |")
         lines += [""]
+        lines += ["**为什么这些不在 patch 里**", ""]
+        lines += [
+            "- new_class_pending：之前已简化逻辑，`classify_by_rules` 全没命中的失败直接过滤，",
+            "  不再当 pending。通常是 flaky / fixture 问题 / 测试本身崩了。",
+            "- log_changed：nodeid 仍在失败（不是真的可以删），只是错误变了。",
+            "  自动删会变成未豁免失败，所以标记人工复核。",
+            "- running_skiped：上游 conf 是 `nodeid -> {reason}` dict 结构，补丁改写容易改错，交人工。",
+            "",
+        ]
 
     # ---- 仅标注不加入 ----
     if annotated:
