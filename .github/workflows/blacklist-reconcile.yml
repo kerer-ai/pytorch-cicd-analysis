@@ -219,5 +219,7 @@ jobs:
           cp out/patches/summary.json "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/" 2>/dev/null || true
           git add "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/"
           git commit -m "chore(blacklist): add reconcile patches for upstream run ${RUN_ID}"
+          # 先 rebase 远端再 push：其他 workflow / 手动提交可能已推新 commit
+          git pull --rebase origin main
           git push
           echo "- 补丁已提交: \`blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/\`" >> "$GITHUB_STEP_SUMMARY"
