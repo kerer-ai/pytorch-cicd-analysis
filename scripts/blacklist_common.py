@@ -515,16 +515,20 @@ def classify_by_rules(nodeid: str, message: str, ops: Optional[List[str]] = None
             typ = rule.get("type")
             if typ in ("ops", "api_aten"):
                 matched = _match_rule(rule, message, ops, api_names)
+                if not matched and typ == "ops":
+                    # disabled_ops.json exact match 未命中 → fallback：
+                    # 从日志 exact 提取 call aclnnXxx failed 里的算子名（不能 substring）
+                    mo = RE_ACLNN_FAILED.search(message)
+                    if mo:
+                        matched = mo.group(1)  # 完整算子名，如 "aclnnVarMean"
                 if matched:
                     issue = rule.get("issue", "") or \
                             (rule.get("group") or {}).get("issue", "")
-                    # ops_aclnn 命中 → category 按算子名细分："aclnnVarMean not supported"
                     if typ == "ops":
-                        op_full = matched  # match_ops 返回 disabled_ops.json 里的完整算子名
-                        category = f"{op_full} not supported"
-                        return RuleResult(category, filename, None, True,
+                        # ops_aclnn 统一 category，不细分算子名
+                        return RuleResult("aclnnxx not supported", filename, None, True,
                                           rule.get("name", ""), None, issue,
-                                          matched_op=op_full)
+                                          matched_op=matched)
                     return RuleResult(rule.get("category") or default_category,
                                       filename, None, True,
                                       rule.get("name", ""), rule.get("group"),
