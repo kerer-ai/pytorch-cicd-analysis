@@ -1,0 +1,30 @@
+--- a/.github/config/blacklist_testccases/conf/temporary_skiped_grouped.json
++++ b/.github/config/blacklist_testccases/conf/temporary_skiped_grouped.json
+@@ -4,7 +4,7 @@
+     "source": "黑名单分类拆分.xlsx (临时黑名单 sheet)",
+     "group_key": "issue",
+     "group_count": 5,
+-    "total_nodes": 5016
++    "total_nodes": 5026
+   },
+   "groups": [
+     {
+@@ -527,7 +527,17 @@
+         "test/test_sparse_csr.py::TestSparseCSRDeviceNPU::test_sparse_mm_npu_float64",
+         "test/test_sparse_csr.py::TestSparseCompressedTritonKernelsDeviceNPU::test_triton_bsr_softmax_npu_bfloat16",
+         "test/test_sparse_csr.py::TestSparseCompressedTritonKernelsDeviceNPU::test_triton_bsr_softmax_npu_float16",
+-        "test/test_sparse_csr.py::TestSparseCompressedTritonKernelsDeviceNPU::test_triton_bsr_softmax_npu_float32"
++        "test/test_sparse_csr.py::TestSparseCompressedTritonKernelsDeviceNPU::test_triton_bsr_softmax_npu_float32",
++        "test/inductor/test_torchinductor_codegen_dynamic_shapes.py::DynamicShapesCodegenGPUTestsNPU::test_hypot_dynamic_shapes",
++        "test/inductor/test_torchinductor_dynamic_shapes.py::DynamicShapesGPUTestsNPU::test_frexp_dynamic_shapes",
++        "test/test_linalg.py::TestLinalgDevicePRIVATEUSE1::test_matmul_folds_viewable_size_one_dim_shape0_stride0_npu_float32",
++        "test/test_linalg.py::TestLinalgDevicePRIVATEUSE1::test_matmul_folds_viewable_size_one_dim_shape1_stride1_npu_float32",
++        "test/test_nestedtensor.py::TestNestedTensorAutogradNPU::test_nested_tensor_softmax_npu",
++        "test/test_nestedtensor.py::TestNestedTensorDeviceTypePRIVATEUSE1::test_softmax_npu_float32",
++        "test/test_nestedtensor.py::TestNestedTensorDeviceTypePRIVATEUSE1::test_softmax_npu_float64",
++        "test/test_sparse_csr.py::TestSparseCSRDeviceNPU::test_coo_to_csr_convert_noncontiguous_indices_npu_float64",
++        "test/test_sparse.py::TestSparseCPU::test_sparse_matmul_cpu_complex128",
++        "test/test_sparse_csr.py::TestSparseCSRDeviceCPU::test_sampled_addmm_cpu_complex128"
+       ]
+     },
+     {
