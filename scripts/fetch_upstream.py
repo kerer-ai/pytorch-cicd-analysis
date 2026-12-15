@@ -244,6 +244,39 @@ def recent_runs(repo: str, workflow: str, limit: int, branch: str = "") -> list:
     return runs
 
 
+def _find_today_success(repo: str, workflow: str, branch: str = "") -> str:
+    """返回今日（UTC 00:00 起）该 workflow 最近一次 success run_id，否则空串。"""
+    q = f"repos/{repo}/actions/workflows/{workflow}/runs?per_page=10&status=success"
+    if branch:
+        q += f"&branch={branch}"
+    jq = ("[.workflow_runs[] | select(.conclusion==\"success\")]"
+          " | sort_by(.created_at) | reverse | .[:5]"
+          " | .[] | \"\\(.id)\\t\\(.created_at)\"")
+    out = _gh_json([q, "--jq", jq])
+    today_start = datetime.now(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    best = ""
+    for line in out.splitlines():
+        if "\t" not in line:
+            continue
+        rid, ts = line.split("\t", 1)
+        try:
+            created = datetime.strptime(ts.strip(), "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if created >= today_start:
+            best = rid.strip()
+            break
+    if best:
+        print(f"[find_today_success] {repo}/{workflow} branch={branch or '*'} "
+              f"今日已有 success run_id={best}", file=sys.stderr)
+    else:
+        print(f"[find_today_success] {repo}/{workflow} branch={branch or '*'} "
+              f"今日暂无 success run", file=sys.stderr)
+    return best
+
+
 def fetch_recent(repo: str, workflow: str, artifact: str, out_dir: str,
                  limit: int, member: str = "", branch: str = "",
                  download_all: bool = False, allow_short: bool = False) -> None:
@@ -402,6 +435,8 @@ def main() -> None:
                    help="配合 --run-id：只取该 run，落 --out-dir/<run_id>/ 并写 run.json（缺失即失败）")
     p.add_argument("--branch", default="",
                    help="--recent 时按分支过滤（如 main / ci-test）")
+    p.add_argument("--find-today-success", action="store_true",
+                   help="打印今日（UTC 00:00 起）该 workflow 的最近一次 success run_id，否则打印空行")
     p.add_argument("--conf-path",
                    default=os.environ.get("UPSTREAM_CONF_PATH", DEFAULT_CONF_PATH),
                    help="上游 conf 所在目录路径")
@@ -412,6 +447,10 @@ def main() -> None:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import blacklist_common as bc
         fetch_conf_files(a.repo, a.ref, a.conf_path, a.out_dir, list(bc.ALL_FILES))
+        return
+    if a.find_today_success:
+        rid = _find_today_success(a.repo, a.workflow, a.branch)
+        print(rid)  # 空行 = 今日无成功 run
         return
     if a.trigger_workflow:
         rid = trigger_workflow(a.repo, a.trigger_workflow, a.ref)

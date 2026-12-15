@@ -105,17 +105,30 @@ jobs:
           python3 scripts/fetch_upstream.py \
             --fetch-conf --out-dir reports/upstream_conf
 
-      # 3. 加入线就绪后再触发删减线巡检（blacklist-test，ci-test 分支，无参），拿 run_id
+      # 3. 删减线触发前先查今日（UTC）有没有 success run：
+      #    有 → 跳过触发，直接复用（上游已跑过复测，不浪费时间）
+      #    无 → 正常触发 blacklist-test（ci-test 分支，无参）
       - name: Trigger blacklist-test (删减线复测)
         id: trigger
         env:
           GH_TOKEN: ${{ secrets.ASCEND_PAT }}
         run: |
           set -euo pipefail
-          python3 scripts/fetch_upstream.py \
-            --trigger-workflow blacklist-test.yml \
-            --ref ci-test | tee trigger.log
-          RUN_ID="$(grep -oP '(?<=run_id=)[0-9]+' trigger.log | tail -1)"
+          # 查今日 ci-test 分支的 success run_id
+          TODAY_RUN="$(python3 scripts/fetch_upstream.py \
+            --find-today-success \
+            --workflow blacklist-test.yml \
+            --branch ci-test)"
+          if [ -n "$TODAY_RUN" ]; then
+            echo "今日已有成功 run_id=$TODAY_RUN，跳过触发，直接复用"
+            RUN_ID="$TODAY_RUN"
+          else
+            echo "今日无 success run，触发 blacklist-test.yml (ci-test)"
+            python3 scripts/fetch_upstream.py \
+              --trigger-workflow blacklist-test.yml \
+              --ref ci-test | tee trigger.log
+            RUN_ID="$(grep -oP '(?<=run_id=)[0-9]+' trigger.log | tail -1)"
+          fi
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
           echo "- blacklist-test run: [$RUN_ID](https://github.com/$UPSTREAM_REPO/actions/runs/$RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
 
