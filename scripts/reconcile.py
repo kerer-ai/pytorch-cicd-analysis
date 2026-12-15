@@ -26,6 +26,7 @@ import datetime
 import difflib
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -64,6 +65,24 @@ def _apply_adds(data, filename: str, adds: list):
         glog = (a.get("group_log") or "").strip()
         matched_op = a.get("matched_op")
         ent = by_log.get(glog) if glog else None
+        if ent is None and glog and ("{var}" in glog or "{dtype}" in glog or "{op}" in glog):
+            # 占位符 glog（来自 routing conf groups[]）：
+            # 上游 conf log[] 存的是具体字符串，dict 精确查不到
+            # 改用 regex search 上游每条 entry 的 log[] 元素
+            # 先 re.split 保留占位符段，逐段 escape + 占位符 → (.+)
+            parts = re.split(r"(\{(?:var|dtype|op)\})", glog)
+            regex_str = "".join(
+                "(.+)" if (p.startswith("{") and p.endswith("}")) else re.escape(p)
+                for p in parts
+            )
+            pat = re.compile(regex_str)
+            for real_ent in data:
+                for real_log in real_ent.get("log", []) or []:
+                    if pat.search(real_log):
+                        ent = real_ent
+                        break
+                if ent is not None:
+                    break
         if ent is None:
             if a.get("new_group") and matched_op:
                 # ops_aclnn 结构型命中：创建新 entry，log[] 为空（引擎不造 log 字符串）
