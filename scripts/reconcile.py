@@ -301,8 +301,10 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out, moved=None) -> dict:
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump(existing, f, ensure_ascii=False, indent=2)
 
-    return {"patch_dir": patch_out, "patch_per_file": written_patches,
-            "applied_adds": applied_adds, "applied_removes": applied_removes,
+    return {"patch_dir": patch_out, "patch_per_file": {
+        fn: {"path": path, **per_file_stats[fn]}
+        for fn, path in written_patches.items()
+    }, "applied_adds": applied_adds, "applied_removes": applied_removes,
             "applied_moves": applied_moves, "new_groups": new_groups,
             "skipped_adds": skipped, "skipped_removes": skipped_removes,
             "patch_bytes": total_bytes}
