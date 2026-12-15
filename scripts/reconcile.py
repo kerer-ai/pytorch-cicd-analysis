@@ -190,11 +190,14 @@ def _apply_removes(data, filename: str, removes: list) -> int:
 
 
 def build_blacklist_patch(add, remove, conf_dir, patch_out, moved=None) -> dict:
-    """应用候选到 conf 副本并输出 unified diff（空变更 -> 空文件）。
+    """应用候选到 conf 副本并输出 unified diff（空变更 → 不产文件）。
 
-    platform_passed_diff 的维护口径：
-      - remove（双平台无需看护）-> 从 passed_a3/passed_a5 一并清除；
-      - moved（单平台 passed）-> 只确保在 passed_<platform>，失败条目保留。
+    按 conf 文件拆 patch：patch_out 是一个目录，每个上游 conf 文件
+    （dtype/hardware/temporary/platform）产出独立 .patch 文件，
+    同目录下产 summary.json 汇总。running_skiped 不产 patch（交人工）。
+
+    返回 dict：patch_per_file (filename -> patch_path), applied_adds/removes/moves,
+    new_groups, skipped_adds, skipped_removes, patch_bytes（总字节）。
     """
     moved = moved or []
     adds_by, removes_by = {}, {}
@@ -209,58 +212,100 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out, moved=None) -> dict:
         if os.path.exists(platform_path):
             files.add(bc.FILE_PLATFORM)
 
-    diffs, applied_adds, applied_removes, applied_moves = [], 0, 0, 0
+    applied_adds, applied_removes, applied_moves = 0, 0, 0
     skipped = []
     new_groups = 0
     skipped_removes = []
-    # 双平台无需看护的节点：离开 U，需同步清掉平台标注
     purged = {r["nodeid"] for r in remove}
+
+    per_file_diffs: dict = {}   # filename -> list[str] (diff lines)
+    per_file_stats: dict = {}   # filename -> {adds, removes, moves, bytes}
+
     for filename in sorted(files):
         if filename == bc.FILE_RUNNING_SKIPED:
-            # running_skiped 是 nodeid -> reason 字典，补丁改写易改错结构，交人工
             skipped_removes.extend(r["nodeid"] for r in removes_by.get(filename, []))
             continue
         path = os.path.join(conf_dir, filename)
         with open(path, encoding="utf-8", newline="") as f:
             raw = f.read()
         data = json.loads(raw)
+        file_applied_adds = file_applied_removes = file_applied_moves = 0
         if filename == bc.FILE_PLATFORM:
             if filename in removes_by:
-                applied_removes += _apply_removes(data, filename, removes_by[filename])
+                n = _apply_removes(data, filename, removes_by[filename])
+                applied_removes += n
+                file_applied_removes += n
             if purged:
                 for key in ("passed_a3", "passed_a5"):
                     data[key] = [n for n in data.get(key, []) if n not in purged]
             if moved:
-                applied_moves += _apply_moves(data, moved)
+                n = _apply_moves(data, moved)
+                applied_moves += n
+                file_applied_moves += n
         else:
             if filename in adds_by:
                 n, sk, created = _apply_adds(data, filename, adds_by[filename])
                 applied_adds += n
                 new_groups += created
                 skipped.extend(sk)
+                file_applied_adds = n
             if filename in removes_by:
-                applied_removes += _apply_removes(data, filename,
-                                                  removes_by[filename])
+                n = _apply_removes(data, filename, removes_by[filename])
+                applied_removes += n
+                file_applied_removes = n
         new = _serialize_conf(filename, data)
         if new == raw:
             continue
-        diffs.extend(difflib.unified_diff(
+        diff_lines = list(difflib.unified_diff(
             raw.splitlines(keepends=True), new.splitlines(keepends=True),
             fromfile=f"a/{CONF_REL_PREFIX}/{filename}",
             tofile=f"b/{CONF_REL_PREFIX}/{filename}", n=3))
+        per_file_diffs[filename] = diff_lines
+        per_file_stats[filename] = {
+            "adds": file_applied_adds,
+            "removes": file_applied_removes,
+            "moves": file_applied_moves,
+            "bytes": sum(len(l) for l in diff_lines),
+        }
 
-    text = "".join(diffs)
-    if text and not text.endswith("\n"):
-        text += "\n"
-    parent = os.path.dirname(patch_out)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with open(patch_out, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
-    return {"patch": patch_out, "applied_adds": applied_adds,
-            "applied_removes": applied_removes, "applied_moves": applied_moves,
-            "new_groups": new_groups, "skipped_adds": skipped,
-            "skipped_removes": skipped_removes, "patch_bytes": len(text)}
+    # ── 写 patch_out 目录 ─────────────────────────────────────
+    os.makedirs(patch_out, exist_ok=True)
+    written_patches: dict = {}
+    total_bytes = 0
+    for filename, diff_lines in per_file_diffs.items():
+        text = "".join(diff_lines)
+        if text and not text.endswith("\n"):
+            text += "\n"
+        stem = filename.replace(".json", "")
+        patch_path = os.path.join(patch_out, f"{stem}.patch")
+        with open(patch_path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        written_patches[filename] = patch_path
+        total_bytes += len(text)
+
+    # summary.json 方便上游看每个 patch 的体量
+    summary_path = os.path.join(patch_out, "summary.json")
+    summary = {"patch_per_file": {
+        fn: {"path": os.path.basename(p), **per_file_stats[fn]}
+        for fn, p in written_patches.items()
+    }}
+    if os.path.exists(summary_path):
+        with open(summary_path, encoding="utf-8") as f:
+            try:
+                existing = json.load(f)
+            except Exception:
+                existing = {}
+    else:
+        existing = {}
+    existing.update({"patch_per_file": summary["patch_per_file"]})
+    with open(summary_path, "w", encoding="utf-8") as f:
+        json.dump(existing, f, ensure_ascii=False, indent=2)
+
+    return {"patch_dir": patch_out, "patch_per_file": written_patches,
+            "applied_adds": applied_adds, "applied_removes": applied_removes,
+            "applied_moves": applied_moves, "new_groups": new_groups,
+            "skipped_adds": skipped, "skipped_removes": skipped_removes,
+            "patch_bytes": total_bytes}
 
 
 def _apply_moves(data, moved: list) -> int:
@@ -394,11 +439,18 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
         lines += [""]
 
     if patch_info:
+        pfs = patch_info.get("patch_per_file", {})
+        lines += ["### 📦 补丁（按 conf 文件拆分）", ""]
+        if pfs:
+            lines += ["| 上游 conf | patch 文件 | 大小 | add | remove | move |",
+                      "|-----------|-----------|-----:|----:|-------:|-----:|"]
+            for fn, stats in sorted(pfs.items()):
+                lines.append(
+                    f"| `{fn}` | `{os.path.basename(stats['path'])}` | "
+                    f"{_fmt_num(stats['bytes'])} | {stats.get('adds',0)} | "
+                    f"{stats.get('removes',0)} | {stats.get('moves',0)} |")
         lines += [
-            "### 📦 补丁",
-            "",
-            f"- 路径：`{os.path.basename(patch_info['patch'])}`",
-            f"- 大小：{_fmt_num(patch_info['patch_bytes'])} bytes",
+            f"- 总大小：{_fmt_num(patch_info['patch_bytes'])} bytes",
             f"- 自动应用 add：{_fmt_num(patch_info['applied_adds'])}",
             f"- 自动应用 remove：{_fmt_num(patch_info['applied_removes'])}（含 platform 侧同步清理）",
             f"- 自动应用 move（平台通过标注）：{_fmt_num(patch_info['applied_moves'])}",
@@ -413,11 +465,14 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
             "git clone git@code.com:Ascend/pytorch.git",
             "cd pytorch && git checkout ci-test",
             "",
-            "# 2. 下载本 run 的 blacklist_update.patch（从 GitHub artifacts 里取）",
-            "#    放到 Ascend/pytorch 仓库根目录",
+            "# 2. 下载本 run 的 patches 目录（从 GitHub artifacts 里取）",
+            "#    解压后是多个 .patch 文件，放到 Ascend/pytorch 仓库根目录",
             "",
-            "# 3. 应用补丁",
-            "git apply -p1 < blacklist_update.patch",
+            "# 3. 按顺序应用（diff header 已注明 from/to conf 路径）",
+            "git apply -p1 dtype_unsupported_testcases.patch",
+            "git apply -p1 hardware_unsupported_testcases.patch",
+            "git apply -p1 temporary_skiped_grouped.patch",
+            "git apply -p1 platform_passed_diff.patch   # 可选：纯平台标注",
             "",
             "# 4. 检查 diff，确认没问题后提交",
             "git diff .github/config/blacklist_testccases/conf/",
@@ -426,7 +481,7 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
             "git push",
             "```",
             "",
-            "**本仓库不写入黑名单本体**，只产 patch 供上游应用。",
+            "**running_skiped_testcases.json 的改动**不产 patch（结构复杂，补丁易改错），需手动删除对应 nodeid。",
             "",
         ]
 
@@ -546,8 +601,8 @@ def main() -> None:
     p.add_argument("--upstream-conf-dir", required=True,
                    help="运行时拉取的上游 conf 目录（fetch_upstream.py --fetch-conf）")
     p.add_argument("--out", default="out")
-    p.add_argument("--patch-out", default="out/blacklist_update.patch",
-                   help="黑名单更新补丁输出路径（空变更时为空文件）")
+    p.add_argument("--patch-out", default="out/patches",
+                   help="按 conf 文件拆分的补丁输出目录")
     p.add_argument("--run-id", type=int, required=True)
     a = p.parse_args()
 

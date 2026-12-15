@@ -172,7 +172,7 @@ jobs:
             --parsed out/parsed_cases.json \
             --run-id "$RUN_ID" \
             --upstream-conf-dir reports/upstream_conf \
-            --patch-out out/blacklist_update.patch | tee reconcile.log
+            --patch-out out/patches | tee reconcile.log
           cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload candidates artifact
@@ -183,7 +183,7 @@ jobs:
             out/candidates.json
             out/audit_preview.json
             out/summary.md
-            out/blacklist_update.patch
+            out/patches/
           if-no-files-found: error
 
       # 8. 手动触发且勾选 auto_commit 时，把补丁存档提交到 blacklist_updates/
@@ -194,16 +194,17 @@ jobs:
           RUN_ID: ${{ steps.trigger.outputs.run_id }}
         run: |
           set -euo pipefail
-          if [ ! -s out/blacklist_update.patch ]; then
-            echo "patch is empty (no blacklist changes this run), nothing to commit"
+          PATCH_COUNT=$(find out/patches -maxdepth 1 -name "*.patch" | wc -l)
+          if [ "$PATCH_COUNT" -eq 0 ]; then
+            echo "no patch files (no blacklist changes this run), nothing to commit"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          mkdir -p blacklist_updates
-          DEST="blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}.patch"
-          cp out/blacklist_update.patch "$DEST"
-          git add "$DEST"
-          git commit -m "chore(blacklist): add reconcile patch for upstream run ${RUN_ID}"
+          mkdir -p "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}"
+          cp out/patches/*.patch "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/"
+          cp out/patches/summary.json "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/" 2>/dev/null || true
+          git add "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/"
+          git commit -m "chore(blacklist): add reconcile patches for upstream run ${RUN_ID}"
           git push
-          echo "- 补丁已提交: \`$DEST\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 补丁已提交: \`blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/\`" >> "$GITHUB_STEP_SUMMARY"
