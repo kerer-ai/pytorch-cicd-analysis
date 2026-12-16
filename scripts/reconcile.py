@@ -411,6 +411,7 @@ def _write_summary_md(add, remove, moved, modified, needs_review, pending,
     lines = []
     add_n = len(add); rem_n = len(remove); mv_n = len(moved)
     mod_n = len(modified); nr_n = len(needs_review)
+    pen_n = len(pending)
     net = add_n - rem_n
 
     # ---- 头部摘要卡 ----
