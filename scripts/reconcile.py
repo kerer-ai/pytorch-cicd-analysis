@@ -635,6 +635,42 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
         f.write("\n".join(lines))
 
 
+def _auto_modify(nid: str, old_file: str, old_cat: str,
+                 result, modified: list, remove: list, add: list) -> None:
+    """把 nodeid 从旧 entry 挪到新 entry（自动修改线的原子操作）。
+
+    - modified[] 记录旧→新（供 summary 展示）
+    - remove[] 补一条：从旧 entry 删
+    - add[]    补一条：进新 entry
+    调用方负责保证：分类真的变了（new_file/new_cat ≠ old_file/old_cat）。
+    """
+    new_file = result.target_file
+    new_cat = result.category
+    if new_file == old_file and new_cat == old_cat:
+        return   # 分类没变，跳过
+    modified.append({
+        "nodeid": nid,
+        "source_file": old_file,
+        "old_category": old_cat,
+        "target_file": new_file,
+        "new_category": new_cat,
+    })
+    if not any(r["nodeid"] == nid for r in remove):
+        remove.append({
+            "nodeid": nid, "source_file": old_file,
+            "reason": f"分类变化：{old_cat} → {new_cat}",
+        })
+    if not any(a["nodeid"] == nid for a in add):
+        add.append({
+            "nodeid": nid, "target_file": new_file,
+            "category": new_cat,
+            "target_group": getattr(result, "group", None),
+            "group_log": getattr(result, "group_log", None),
+            "matched_op": getattr(result, "matched_op", None),
+            "issue": getattr(result, "issue", ""),
+        })
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="黑名单对账引擎（纯分析）")
     p.add_argument("--parsed", required=True)
@@ -677,22 +713,32 @@ def main() -> None:
                                        type_a_entries=type_a_entries,
                                        log_changes=log_changes)
 
-    # 3b. log_changed 自动处理：
-    #     每条 nodeid 用新 log 跑 classify_by_rules 判：
-    #       ├─ 命中 routing groups[] 已有 entry → 分类变了，仍是黑名单范畴
-    #          → 自动修改（从旧 entry 删 + 进新 entry）
-    #       └─ 全 miss → 问题性质变了（原来 dtype/hardware 不支持 → 现在 flaky/精度 bug）
-    #          → 不自动删，留人工确认（needs_review.json 含 nodeid / 新 log / 旧 log 组）
+    # 3b. 自动分类：覆盖两类 nodeid
+    #     (A) log_changed — judge_remove 发现「旧 entry log[] 和新日志不一样」（LOG_DIFFERENT）
+    #         → 分类变了，用新日志跑 classify_by_rules 判
+    #     (B) 漏网 nodeid — expected_logs 为空的（temporary / running_skiped / entry log 本身为空）
+    #         → 永远是 LOG_UNKNOWN，不会进 log_changed
+    #         → 额外扫描一遍：failed 的就跑 classify_by_rules，命中明确 entry → 自动挪
+    #         → 没命中 → 不动（保持原样）
+    #
+    #     两者统一处理：classify_by_rules(new_log)
+    #       ├─ 命中 routing groups[] 已有 entry → 自动修改（旧删 + 新加）
+    #       └─ 全 miss
+    #            (A) log_changed 的 → 问题性质变了，留人工确认 needs_review
+    #            (B) 漏网的 → 不动（temporary / 空 log 本就没分类，不触发删除）
     modified: list = []
-    needs_review: list = []   # 全 miss 的 → 留人工确认
+    needs_review: list = []   # 全 miss 且原来有明确 log 组的 → 留人工
     ops_list = bc.load_ops()
     api_list = bc.load_api_aten_names()
     expected_logs = bc.expected_logs_by_nodeid(type_a_entries)
     remove_nids = {r["nodeid"] for r in remove}
+    handled_nids: set = set()   # 已被（A）log_changed 处理过的 nodeid
+
+    # ---- (A) LOG_DIFFERENT 的 nodeid ----
     for lc in log_changes:
         nid = lc["nodeid"]
         if nid in remove_nids:
-            continue   # 已被判为删减（双平台通过）
+            continue
         old_meta = index.get(nid)
         if old_meta is None:
             continue
@@ -700,44 +746,53 @@ def main() -> None:
         old_cat = old_meta.get("category", "")
         msg = lc.get("log_snippet", "")
         result = bc.classify_by_rules(nid, msg, ops=ops_list, api_names=api_list)
+        handled_nids.add(nid)
         if result is None or result.target_file is None:
-            # 全 miss → 留人工：nodeid 不再命中任何黑名单路由
-            # 需要人判断：是删（问题性质变了）还是手动重新归类（路由漏了）
+            # 全 miss → 问题性质变了，留人工确认
             needs_review.append({
                 "nodeid": nid,
                 "source_file": old_file,
                 "old_category": old_cat,
-                "log_snippet": msg,          # 新报错日志
-                "old_log_group": expected_logs.get(nid, []),  # 旧 entry 的 log[]
+                "log_snippet": msg,
+                "old_log_group": expected_logs.get(nid, []),
             })
         else:
-            # 命中新 entry → 自动修改
-            new_file = result.target_file
-            new_cat = result.category
-            if new_file == old_file and new_cat == old_cat:
-                continue   # 分类没变（只可能是同一 file 下 group 变了），跳过
-            modified.append({
-                "nodeid": nid,
-                "source_file": old_file,
-                "old_category": old_cat,
-                "target_file": new_file,
-                "new_category": new_cat,
-            })
-            if not any(r["nodeid"] == nid for r in remove):
-                remove.append({
-                    "nodeid": nid, "source_file": old_file,
-                    "reason": f"分类变化：{old_cat} → {new_cat}",
-                })
-            if not any(a["nodeid"] == nid for a in add):
-                add.append({
-                    "nodeid": nid, "target_file": new_file,
-                    "category": new_cat,
-                    "target_group": getattr(result, "group", None),
-                    "group_log": getattr(result, "group_log", None),
-                    "matched_op": getattr(result, "matched_op", None),
-                    "issue": getattr(result, "issue", ""),
-                })
-    log_changes = needs_review   # 改名：现在 log_changes = 全 miss 需人工确认
+            _auto_modify(nid, old_file, old_cat, result, modified, remove, add)
+
+    # ---- (B) 漏网 nodeid：expected_logs 为空 + failed → 跑 classify_by_rules ----
+    # 这些 nodeid 不会产生 LOG_DIFFERENT（expected_logs 为空 → LOG_UNKNOWN）
+    # 包括：temporary / running_skiped / entry log[] 本身为空
+    nid_to_log = {}
+    for rec in records:
+        if rec.get("status") != "failed":
+            continue
+        nid = rec["nodeid"]
+        if nid in nid_to_log:
+            continue
+        if nid not in index:
+            continue
+        if nid in remove_nids or nid in handled_nids:
+            continue
+        # 只挑 expected_logs 为空的（有 expected 的已经被 (A) 处理了）
+        if nid in expected_logs and expected_logs.get(nid):
+            continue
+        log_snip = bc.bounded_snippet(rec.get("log", ""))
+        if log_snip:
+            nid_to_log[nid] = log_snip
+
+    for nid, msg in nid_to_log.items():
+        old_meta = index.get(nid)
+        old_file = old_meta.get("file", "")
+        old_cat = old_meta.get("category", "")
+        result = bc.classify_by_rules(nid, msg, ops=ops_list, api_names=api_list)
+        if result is None or result.target_file is None:
+            # 全 miss → 不动（temporary/空log 本就没分类，不自动删不自动加）
+            continue
+        # 命中明确 entry → 自动挪（从 temporary / 空 log entry → 进明确的 dtype/hardware entry）
+        handled_nids.add(nid)
+        _auto_modify(nid, old_file, old_cat, result, modified, remove, add)
+
+    log_changes = needs_review   # 现在只剩 (A) 全 miss 需人工；(B) 全 miss 的保持不动
 
     # 4. 候选制品（人工消费；本仓库不落盘黑名单）
     candidates = {"add": add, "annotated": annotated, "remove": remove,
