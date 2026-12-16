@@ -6,8 +6,9 @@ name: Blacklist Auto Reconcile
 #   - 候选与补丁：制品输出 candidates.json / summary.md / blacklist_update.patch；
 #     补丁为针对上游 conf 的最小 unified diff，在上游仓库根目录
 #     `git apply -p1 <patch>` 即可应用。
-#   - 手动触发可勾选 auto_commit=true，把补丁提交到本仓库 blacklist_updates/
-#     （仅存档供审阅，不含黑名单本体；默认 false 只出制品）。
+#   - 手动触发 workflow_dispatch 可选 push_to_upstream=true，
+#     把完整 conf 直接推到 Ascend/pytorch ci-test 分支
+#     （需要 secrets.UPSTREAM_PUSH_TOKEN；默认 false 仅产制品）。
 #   - 判定口径（两条线不同，执行顺序：加入线在前，删减线在后）：
 #       加入线：拉全量 nightly 7 天内最近 1 次（成功且制品完整）run，
 #               failed 即建议加入；0 次则跳过加入线，仍继续删减线；
@@ -46,20 +47,15 @@ on:
     - cron: '0 18 * * *'
   workflow_dispatch:
     inputs:
-      auto_commit:
-        description: '提交黑名单更新补丁到 blacklist_updates/（默认 false = 仅制品）'
-        required: false
-        default: false
-        type: boolean
       push_to_upstream:
         description: '直接推完整 conf 到 Ascend/pytorch ci-test 分支（需 secrets.UPSTREAM_PUSH_TOKEN）'
         required: false
         default: false
         type: boolean
 
-# contents: write 供提交补丁回本仓库；拉上游仅用 secrets.ASCEND_PAT
-permissions:
-  contents: write
+# contents: write 不再需要（auto_commit 已移除，push_to_upstream 走 UPSTREAM_PUSH_TOKEN）
+# permissions:
+#   contents: write
 
 concurrency:
   group: blacklist-reconcile
@@ -76,8 +72,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # 提交补丁时避免非快进失败
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -204,32 +198,7 @@ jobs:
             out/patches/
           if-no-files-found: error
 
-      # 8. 手动触发且勾选 auto_commit 时，把补丁存档提交到 blacklist_updates/
-      #    （只含 diff，不含黑名单本体；人工审阅后到上游 git apply）
-      - name: Commit blacklist update patch
-        if: ${{ inputs.auto_commit }}
-        env:
-          RUN_ID: ${{ steps.trigger.outputs.run_id }}
-        run: |
-          set -euo pipefail
-          PATCH_COUNT=$(find out/patches -maxdepth 1 -name "*.patch" | wc -l)
-          if [ "$PATCH_COUNT" -eq 0 ]; then
-            echo "no patch files (no blacklist changes this run), nothing to commit"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          mkdir -p "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}"
-          cp out/patches/*.patch "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/"
-          cp out/patches/summary.json "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/" 2>/dev/null || true
-          git add "blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/"
-          git commit -m "chore(blacklist): add reconcile patches for upstream run ${RUN_ID}"
-          # 先 rebase 远端再 push：其他 workflow / 手动提交可能已推新 commit
-          git pull --rebase origin main
-          git push
-          echo "- 补丁已提交: \`blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/\`" >> "$GITHUB_STEP_SUMMARY"
-
-      # 9. 手动触发且勾选 push_to_upstream 时，把完整 conf 推到 Ascend/pytorch ci-test
+      # 8. 手动触发且勾选 push_to_upstream 时，把完整 conf 推到 Ascend/pytorch ci-test
       #    默认不勾，避免 schedule 自动触发时直接改上游
       - name: Push complete conf to upstream ci-test
         if: ${{ inputs.push_to_upstream }}
