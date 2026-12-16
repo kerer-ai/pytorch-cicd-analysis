@@ -395,42 +395,41 @@ def _fmt_num(n: int) -> str:
     return f"{n:,}"
 
 
-def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
-                      patch_info=None, join_windows=None, patrol_runs=0,
-                      log_changes=None):
-    """决策者可在 30s 内读懂的对账报告。
+def _write_summary_md(add, remove, moved, modified, needs_review, pending,
+                      annotated, u_size, out_dir,
+                      patch_info=None, join_windows=None, patrol_runs=0):
+    """按 4 条处理线汇总的对账报告。
 
-    设计原则：
-      1. 头部摘要卡（1 屏内读完）：净变更、自动应用率、补丁大小、人工待处理量
-      2. 风险信号面板：自动检测系统性异常（XML 生成异常、pending 爆炸等）
-      3. 聚合视图：category / group_log / .py module Top N 分布
-      4. 完整明细 -> candidates.json（summary.md 只保留 Top 20 样本）
-      5. 控制 summary.md 体量在 ~200 行、几十 KB，避免 GitHub step summary 截断
+    4 条线：
+      ① 加入线    — judge_add，黑名单外 → 新 failed → add[]
+      ② 删减线    — judge_remove，双平台通过/用例不存在/skipped → remove[]
+      ③ 移动标注  — judge_remove 子线，仅单平台通过 → moved[]（进 platform_passed_diff.json）
+      ④ 自动分类  — 3b，log_changed 自动处理：
+                      命中 → 自动修改 modified[]（从旧 entry 挪到新 entry）
+                      全 miss → needs_review[]（留人工确认）
     """
     lines = []
-    add_n, rem_n, mv_n, pen_n, lc_n, ann_n = (
-        len(add), len(remove), len(moved), len(pending),
-        len(log_changes or []), len(annotated),
-    )
+    add_n = len(add); rem_n = len(remove); mv_n = len(moved)
+    mod_n = len(modified); nr_n = len(needs_review)
     net = add_n - rem_n
 
     # ---- 头部摘要卡 ----
     lines += ["## 黑名单自动对账报告", ""]
     lines += [
-        "| 指标 | 值 |",
-        "|------|-----|",
-        f"| 黑名单全集 U | {_fmt_num(u_size)} |",
-        f"| 加入线窗口 | {_window_text(join_windows)} × 阈值 failed≥{bc.ADD_THRESHOLD} |",
-        f"| 删减线窗口 | blacklist-test × {patrol_runs} 轮，阈值 本次通过 |",
-        f"| **加入** | **+{_fmt_num(add_n)}** |",
-        f"| **删减** | **-{_fmt_num(rem_n)}** |",
-        f"| **净变更** | **{net:+}** |",
-        f"| 平台通过迁移 | +{_fmt_num(mv_n)} （仅补标注，失败条目保留） |",
-        f"| 自动应用率 | 补丁自动应用 add={patch_info['applied_adds'] if patch_info else '-'} / "
-        f"remove={patch_info['applied_removes'] if patch_info else '-'} |",
-        f"| 新建分组 | {patch_info.get('new_groups', 0) if patch_info else 0} |",
-        f"| 人工待处理 | pending {_fmt_num(pen_n)} · log_changed {_fmt_num(lc_n)} |",
-        f"| 仅标注不加入 | {_fmt_num(ann_n)} |",
+        "| 指标 | 值 | 归属处理线 |",
+        "|------|-----|------------|",
+        f"| 黑名单全集 U | {_fmt_num(u_size)} | — |",
+        f"| 加入窗口 | {_window_text(join_windows)} × 阈值 failed≥{bc.ADD_THRESHOLD} | ① |",
+        f"| 删减窗口 | blacklist-test × {patrol_runs} 轮，阈值 本次通过 | ② |",
+        f"| **① 加入（新入黑名单）** | **+{_fmt_num(add_n)}** | ① |",
+        f"| **② 删减（移出黑名单）** | **-{_fmt_num(rem_n)}** | ② |",
+        f"| **净变更** | **{net:+}** | ①+② |",
+        f"| **③ 移动标注** | +{_fmt_num(mv_n)} （仅补 platform_passed，失败条目保留） | ③ |",
+        f"| **④ 自动分类** | 自动修改 {_fmt_num(mod_n)} · 留人工确认 {_fmt_num(nr_n)} | ④ |",
+        f"| 自动应用率 | patch add={patch_info['applied_adds'] if patch_info else '-'} / "
+        f"remove={patch_info['applied_removes'] if patch_info else '-'} | — |",
+        f"| 新建分组 | {patch_info.get('new_groups', 0) if patch_info else 0} | ① |",
+        f"| 仅标注不加入 | {_fmt_num(len(annotated))} | — |",
     ]
     lines += [""]
 
@@ -525,9 +524,10 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
             "",
         ]
 
-    # ---- 加入侧聚合 ----
+    # ---- ① 加入线 ----
     if add:
-        lines += ["### ✅ 加入侧聚合", ""]
+        lines += ["## ① 加入线（新入黑名单）", ""]
+        lines += ["判定：黑名单外 nodeid → 新 full run 连续 failed ≥ 阈值 → classify_by_rules 命中 entry", ""]
         lines += ["**按 category**", ""]
         lines += ["| category | 数量 | 占比 |", "|----------|-----:|-----:|"]
         for k, v in _top_count(add, lambda a: a.get("category", "?"), top_n=10):
@@ -549,9 +549,10 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
             lines.append(f"| `{k}` | {_fmt_num(v)} |")
         lines += [""]
 
-    # ---- 删减侧聚合 ----
+    # ---- ② 删减线 ----
     if remove:
-        lines += ["### ❌ 删减侧聚合", ""]
+        lines += ["## ② 删减线（移出黑名单）", ""]
+        lines += ["判定：黑名单内 nodeid → 本次 patrol run 双平台通过 / 用例不存在 / skipped", ""]
         lines += ["**按 reason**", ""]
         lines += ["| 原因 | 数量 | 占比 |", "|------|-----:|-----:|"]
         for k, v in _top_count(remove, lambda r: r.get("reason", "?"), top_n=10):
@@ -575,46 +576,70 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
             lines.append(f"| `{k}` | {_fmt_num(v)} |")
         lines += [""]
 
-    # ---- 平台迁移 ----
+    # ---- ③ 移动标注线（②的子线）----
     if moved:
         from collections import Counter
+        lines += ["## ③ 移动标注线（②的子线：仅单平台通过）", ""]
+        lines += ["判定：黑名单内 nodeid → 本次仅 A3 或仅 A5 通过，另一平台仍 failed", ""]
         pc = Counter(m.get("platform", "?") for m in moved)
-        lines += ["### ↔️ 平台通过迁移", ""]
         lines += ["| platform | 数量 |", "|-----------|-----:|"]
         for p, c in sorted(pc.items()):
             lines.append(f"| {p} | {_fmt_num(c)} |")
         lines += [""]
 
-    # ---- 人工待处理（不在 patch 里，需人工介入）----
-    if pending or log_changes or (patch_info and patch_info.get("skipped_adds")) or (patch_info and patch_info.get("skipped_removes")):
-        lines += ["### 🔧 人工待处理（不在 patch 里）", ""]
-        lines += ["| 类别 | 数量 | 含义 | 处理方式 |", "|------|-----:|------|---------|"]
-        if pending:
-            lines.append(f"| **new_class_pending** | {_fmt_num(len(pending))} | 新失败，routing 未命中任何规则 → 已被引擎过滤（不属于不支持范围） | 通常忽略；如果确认某条应该加黑名单，在上游 conf 加 entry 后重跑 |")
-        if log_changes:
-            lines.append(f"| **log_changed** | {_fmt_num(len(log_changes))} | 本次失败日志不再命中原分组，原问题可能已消失 | 抽查确认后手动删 nodeid 或重新归类 |")
-        if patch_info and patch_info.get("skipped_adds"):
-            lines.append(f"| **skipped_adds** | {_fmt_num(len(patch_info['skipped_adds']))} | 引擎识别到了 add 候选但没自动入 patch（通常是 running_skiped_testcases.json 结构复杂） | 手动加入上游 conf |")
-        if patch_info and patch_info.get("skipped_removes"):
-            lines.append(f"| **skipped_removes** | {_fmt_num(len(patch_info['skipped_removes']))} | running_skiped_testcases.json 里的 remove（结构复杂，补丁易改错） | 手动从 running_skiped 删除对应 nodeid |")
-        lines += [""]
-        lines += ["**为什么这些不在 patch 里**", ""]
+    # ---- ④ 自动分类（log_changed 自动处理）----
+    if modified or needs_review:
+        lines += ["## ④ 自动分类（日志变化自动处理）", ""]
         lines += [
-            "- new_class_pending：之前已简化逻辑，`classify_by_rules` 全没命中的失败直接过滤，",
-            "  不再当 pending。通常是 flaky / fixture 问题 / 测试本身崩了。",
-            "- log_changed：nodeid 仍在失败（不是真的可以删），只是错误变了。",
-            "  自动删会变成未豁免失败，所以标记人工复核。",
-            "- running_skiped：上游 conf 是 `nodeid -> {reason}` dict 结构，补丁改写容易改错，交人工。",
+            "判定：黑名单内 nodeid → 本次仍 failed 但日志变了（LOG_DIFFERENT / LOG_UNKNOWN 漏网）。",
+            "用新日志跑 classify_by_rules → 命中则自动挪，全 miss 则留人工确认。",
             "",
         ]
+        if modified:
+            lines += ["### 自动修改（已进 patch）", ""]
+            lines += ["| nodeid | 旧 file | 旧 category | 新 file | 新 category |",
+                      "|--------|---------|------------|---------|------------|"]
+            for m in modified[:30]:
+                lines.append(
+                    f"| `{m['nodeid']}` ← `{m['source_file']}` / {m['old_category']} → "
+                    f"`{m['target_file']}` / {m['new_category']} |")
+            if len(modified) > 30:
+                lines.append(f"| …共 {_fmt_num(len(modified))} 条，完整明细见 candidates.json | | | | |")
+            lines += [""]
+        if needs_review:
+            lines += ["### 留人工确认（needs_review）", ""]
+            lines += [
+                f"**{_fmt_num(len(needs_review))} 条** nodeid：新日志全 miss routing 分类。",
+                f"可能原因：问题性质变了（原来 dtype/hardware 不支持 → 现在 flaky / 精度 bug）。",
+                f"需人工决定：删 nodeid（问题已消失）或补路由规则重新归类。",
+                "",
+            ]
+            lines += ["| nodeid | 旧 file | 旧 category | 新日志（前 100 字） | 旧 log 组 |",
+                      "|--------|---------|------------|--------------------|----------|"]
+            for nr in needs_review[:20]:
+                new_log = (nr.get("log_snippet", "") or "")[:100].replace("|", "∣")
+                old_log = (nr.get("old_log_group") or ["—"])[0]
+                if len(old_log) > 80:
+                    old_log = old_log[:80] + "…"
+                lines.append(
+                    f"| `{nr['nodeid']}` | `{nr.get('source_file','')}` | {nr.get('old_category','')} | "
+                    f"`{new_log}` | `{old_log}` |")
+            if len(needs_review) > 20:
+                lines.append(f"| …共 {_fmt_num(len(needs_review))} 条，完整明细见 candidates.json | | | | |")
+            lines += [""]
 
-    # ---- 仅标注不加入 ----
-    if annotated:
-        lines += ["### 🏷️ 仅标注不加入（CUDA 专属 / 滞后解耦文件）", ""]
-        for a in annotated[:20]:
-            lines.append(f"- `{a['nodeid']}` -> {a.get('category', '?')}")
-        if len(annotated) > 20:
-            lines.append(f"- …共 {_fmt_num(len(annotated))} 条，完整明细见 candidates.json")
+    # ---- 其他 ----
+    if pending or annotated or (patch_info and patch_info.get("skipped_adds")) or (patch_info and patch_info.get("skipped_removes")):
+        lines += ["## 其他（不在 patch 里）", ""]
+        lines += ["| 类别 | 数量 | 含义 | 处理方式 |", "|------|-----:|------|---------|"]
+        if pending:
+            lines.append(f"| **new_class_pending** | {_fmt_num(len(pending))} | 新失败，routing 未命中任何规则 → 已被引擎过滤 | 通常忽略；如确认应加黑名单，上游 conf 加 entry 后重跑 |")
+        if patch_info and patch_info.get("skipped_adds"):
+            lines.append(f"| **skipped_adds** | {_fmt_num(len(patch_info['skipped_adds']))} | 引擎识别到 add 候选但没自动入 patch | 手动加入上游 conf |")
+        if patch_info and patch_info.get("skipped_removes"):
+            lines.append(f"| **skipped_removes** | {_fmt_num(len(patch_info['skipped_removes']))} | running_skiped_testcases.json remove（结构复杂，补丁易改错） | 手动从 running_skiped 删除对应 nodeid |")
+        if annotated:
+            lines.append(f"| **仅标注不加入** | {_fmt_num(len(annotated))} | CUDA 专属 / 滞后解耦文件 | 不进黑名单 |")
         lines += [""]
 
     # ---- 附录：Top 20 样本 ----
@@ -818,8 +843,9 @@ def main() -> None:
                      "patch": patch_info}
     with open(os.path.join(a.out, "audit_preview.json"), "w", encoding="utf-8") as f:
         json.dump(audit_preview, f, ensure_ascii=False, indent=2)
-    _write_summary_md(add, remove, moved, pending, annotated, u_size, a.out, patch_info,
-                      join_windows, patrol_runs, log_changes)
+    _write_summary_md(add, remove, moved, modified, log_changes, pending,
+                      annotated, u_size, a.out, patch_info,
+                      join_windows, patrol_runs)
 
     print(f"[ANALYZE] U={u_size} join_runs={join_runs} patrol_runs={patrol_runs} "
           f"add={len(add)} "
