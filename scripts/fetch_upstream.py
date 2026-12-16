@@ -245,35 +245,48 @@ def recent_runs(repo: str, workflow: str, limit: int, branch: str = "") -> list:
 
 
 def _find_today_success(repo: str, workflow: str, branch: str = "") -> str:
-    """返回今日（UTC 00:00 起）该 workflow 最近一次 success run_id，否则空串。"""
+    """返回最近 36 小时内该 workflow 最近一次 success run_id，否则空串。
+
+    用 run_started_at（实际执行开始时间）而非 created_at（被调度创建时间）。
+    36 小时窗口覆盖上游任何时间触发的 nightly run，避免因时区错位（上游 cron
+    可能在前一天 UTC 晚上触发，但实际执行跨天）或调度延迟而漏判。
+    """
     q = f"repos/{repo}/actions/workflows/{workflow}/runs?per_page=10&status=success"
     if branch:
         q += f"&branch={branch}"
-    jq = ("[.workflow_runs[] | select(.conclusion==\"success\")]"
-          " | sort_by(.created_at) | reverse | .[:5]"
-          " | .[] | \"\\(.id)\\t\\(.created_at)\"")
+    jq = (
+        "[.workflow_runs[] | select(.conclusion==\"success\")]"
+        " | sort_by(.run_started_at // .created_at) | reverse"
+        " | .[:5]"
+        " | .[] | \"\\(.id)\\t\\(.run_started_at // .created_at)\""
+    )
     out = _gh_json([q, "--jq", jq])
-    today_start = datetime.now(timezone.utc).replace(
-        hour=0, minute=0, second=0, microsecond=0)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=36)
     best = ""
     for line in out.splitlines():
         if "\t" not in line:
             continue
         rid, ts = line.split("\t", 1)
         try:
-            created = datetime.strptime(ts.strip(), "%Y-%m-%dT%H:%M:%SZ").replace(
+            started = datetime.strptime(ts.strip(), "%Y-%m-%dT%H:%M:%SZ").replace(
                 tzinfo=timezone.utc)
         except ValueError:
             continue
-        if created >= today_start:
+        if started >= cutoff:
             best = rid.strip()
             break
     if best:
-        print(f"[find_today_success] {repo}/{workflow} branch={branch or '*'} "
-              f"今日已有 success run_id={best}", file=sys.stderr)
+        print(
+            f"[find_today_success] {repo}/{workflow} branch={branch or '*'} "
+            f"最近 36h 内已有 success run_id={best}（started={ts.strip()} UTC）",
+            file=sys.stderr,
+        )
     else:
-        print(f"[find_today_success] {repo}/{workflow} branch={branch or '*'} "
-              f"今日暂无 success run", file=sys.stderr)
+        print(
+            f"[find_today_success] {repo}/{workflow} branch={branch or '*'} "
+            f"最近 36h 内暂无 success run（cutoff={cutoff.strftime('%Y-%m-%d %H:%M')} UTC）",
+            file=sys.stderr,
+        )
     return best
 
 
