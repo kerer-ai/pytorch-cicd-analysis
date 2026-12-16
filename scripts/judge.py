@@ -143,7 +143,13 @@ def _statuses(recs):
 
 
 def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
-              ops=None, api_names=None):
+              ops=None, api_names=None, include_in_index=False):
+    """加入准出判定。
+
+    include_in_index=False（默认）：黑名单 U 内 nodeid 跳过。
+    include_in_index=True：连黑名单 U 内 nodeid 也判，用来识别「分类变化」
+    （log_changed 场景：nodeid 仍在失败但错误归类变了）。
+    """
     thresholds = thresholds or bc.THRESHOLDS
     series = _series_map(records, "full")
 
@@ -161,7 +167,7 @@ def judge_add(parsed_cases, index, type_a_entries, records, thresholds=None,
         if not bc.is_failed(c.get("status", "")):
             continue
         nid = c["nodeid"]
-        if nid in index:                       # 已在黑名单 U
+        if not include_in_index and nid in index:   # 默认跳过黑名单内 nodeid
             continue
         key = (nid, c.get("platform", ""))
         stamp = (c.get("ts", ""), c.get("run_id", 0))

@@ -677,10 +677,49 @@ def main() -> None:
                                        type_a_entries=type_a_entries,
                                        log_changes=log_changes)
 
+    # 3b. 自动修改线：log_changed 中那些能被新分类命中的 nodeid → 自动挪
+    #     再跑一次 judge_add(include_in_index=True) 拿到黑名单内但分类变了的
+    add_all, _, _ = judge.judge_add(parsed, index, type_a_entries, records,
+                                    include_in_index=True)
+    modified: list = []  # 自动挪的 nodeid 清单（原 file → 新 file）
+    remove_nids = {r["nodeid"] for r in remove}
+    add_nids_new = {a["nodeid"]: a for a in add}   # 原来就该加的（不在黑名单内）
+    for a_new in add_all:
+        nid = a_new["nodeid"]
+        if nid not in index:
+            continue   # 非黑名单 nodeid：上面 judge_add 已经处理过了
+        if nid in remove_nids:
+            continue   # 同时被 remove 判了（双平台通过），不挪
+        old_meta = index[nid]
+        old_file = old_meta.get("file", "")
+        new_file = a_new.get("target_file", old_file)
+        new_cat = a_new.get("category", old_meta.get("category", ""))
+        if new_file == old_file and new_cat == old_meta.get("category", ""):
+            continue   # 分类没变，不挪
+        # 自动挪：从旧 entry 删 nodeid + 进新 entry
+        modified.append({
+            "nodeid": nid,
+            "source_file": old_file,
+            "old_category": old_meta.get("category", ""),
+            "target_file": new_file,
+            "new_category": new_cat,
+        })
+        # remove 候选里补一条（从旧 entry 删）
+        if not any(r["nodeid"] == nid for r in remove):
+            remove.append({
+                "nodeid": nid, "source_file": old_file,
+                "reason": f"分类变化：{old_meta.get('category','')} → {new_cat}",
+            })
+        # add 候选里补一条（进新 entry）
+        if not any(a["nodeid"] == nid for a in add):
+            add.append(a_new)
+        # 从 log_changed 里删掉（已自动处理）
+        log_changes = [lc for lc in log_changes if lc["nodeid"] != nid]
+
     # 4. 候选制品（人工消费；本仓库不落盘黑名单）
     candidates = {"add": add, "annotated": annotated, "remove": remove,
                   "move_passed": moved, "new_class_pending": pending,
-                  "log_changed": log_changes}
+                  "log_changed": log_changes, "modified": modified}
     with open(os.path.join(a.out, "candidates.json"), "w", encoding="utf-8") as f:
         json.dump(candidates, f, ensure_ascii=False, indent=2)
 
@@ -695,6 +734,7 @@ def main() -> None:
                      "added": len(add), "removed": len(remove),
                      "moved_passed": len(moved), "new_class_pending": len(pending),
                      "log_changed": len(log_changes),
+                     "modified": len(modified),
                      "annotated": len(annotated),
                      "window_records": len(records),
                      "patch": patch_info}
