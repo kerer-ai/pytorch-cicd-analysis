@@ -677,26 +677,36 @@ def main() -> None:
                                        type_a_entries=type_a_entries,
                                        log_changes=log_changes)
 
-    # 3b. 自动修改线：log_changed 中那些能被新分类命中的 nodeid → 自动挪
-    #     再跑一次 judge_add(include_in_index=True) 拿到黑名单内但分类变了的
-    add_all, _, _ = judge.judge_add(parsed, index, type_a_entries, records,
-                                    include_in_index=True)
-    modified: list = []  # 自动挪的 nodeid 清单（原 file → 新 file）
+    # 3b. 自动修改线：log_changed 里的 nodeid，用新 log 直接跑 classify_by_rules
+    #     能命中 routing groups[] 已有的分组 → 自动挪（从旧 entry 删 + 进新 entry）
+    #     命不中（只有 rules[] 兜底或全 miss）→ 留在 log_changes 交人工
+    #     判定逻辑和加入线完全一致：同一个 classify_by_rules 函数
+    modified: list = []
+    ops_list = bc.load_ops()
+    api_list = bc.load_api_aten_names()
     remove_nids = {r["nodeid"] for r in remove}
-    add_nids_new = {a["nodeid"]: a for a in add}   # 原来就该加的（不在黑名单内）
-    for a_new in add_all:
-        nid = a_new["nodeid"]
-        if nid not in index:
-            continue   # 非黑名单 nodeid：上面 judge_add 已经处理过了
+    remaining_log_changes = []
+    for lc in log_changes:
+        nid = lc["nodeid"]
         if nid in remove_nids:
-            continue   # 同时被 remove 判了（双平台通过），不挪
-        old_meta = index[nid]
+            continue   # 已被判为删减（双平台通过），不挪
+        old_meta = index.get(nid)
+        if old_meta is None:
+            continue
         old_file = old_meta.get("file", "")
-        new_file = a_new.get("target_file", old_file)
-        new_cat = a_new.get("category", old_meta.get("category", ""))
-        if new_file == old_file and new_cat == old_meta.get("category", ""):
-            continue   # 分类没变，不挪
-        # 自动挪：从旧 entry 删 nodeid + 进新 entry
+        # 用新 log 判分类
+        msg = lc.get("log_snippet", "")
+        result = bc.classify_by_rules(nid, msg, ops=ops_list, api_names=api_list)
+        if result is None or result.target_file is None:
+            # 没命中任何路由（包括 rules[] ops_aclnn 兜底）→ 留人工
+            remaining_log_changes.append(lc)
+            continue
+        new_file = result.target_file
+        new_cat = result.category
+        if new_file == old_file:
+            # 文件没变（只是 category 或 group 变了），也是修改
+            pass
+        # 自动挪
         modified.append({
             "nodeid": nid,
             "source_file": old_file,
@@ -712,9 +722,16 @@ def main() -> None:
             })
         # add 候选里补一条（进新 entry）
         if not any(a["nodeid"] == nid for a in add):
-            add.append(a_new)
-        # 从 log_changed 里删掉（已自动处理）
-        log_changes = [lc for lc in log_changes if lc["nodeid"] != nid]
+            add.append({
+                "nodeid": nid, "target_file": new_file,
+                "category": new_cat,
+                "target_group": getattr(result, "group", None),
+                "group_log": getattr(result, "group_log", None),
+                "matched_op": getattr(result, "matched_op", None),
+                "issue": getattr(result, "issue", ""),
+            })
+        # 命中了就是自动挪成功，不加 remaining
+    log_changes = remaining_log_changes
 
     # 4. 候选制品（人工消费；本仓库不落盘黑名单）
     candidates = {"add": add, "annotated": annotated, "remove": remove,
