@@ -677,61 +677,66 @@ def main() -> None:
                                        type_a_entries=type_a_entries,
                                        log_changes=log_changes)
 
-    # 3b. 自动修改线：log_changed 里的 nodeid，用新 log 直接跑 classify_by_rules
-    #     能命中 routing groups[] 已有的分组 → 自动挪（从旧 entry 删 + 进新 entry）
-    #     命不中（只有 rules[] 兜底或全 miss）→ 留在 log_changes 交人工
-    #     判定逻辑和加入线完全一致：同一个 classify_by_rules 函数
+    # 3b. log_changed 自动处理：两种情况都自动，不再留人工
+    #     每条 nodeid 用新 log 跑 classify_by_rules 判：
+    #       ├─ 命中 routing groups[] 已有 entry → 分类变了，仍是黑名单范畴
+    #          → 自动修改（从旧 entry 删 + 进新 entry）
+    #       └─ 全 miss（没任何 entry 能命中）→ 问题性质变了
+    #          （原来 dtype/hardware 不支持，现在变成 flaky / 精度 / gradcheck bug）
+    #          → 自动删减（nodeid 已不再满足黑名单条件）
     modified: list = []
+    log_changed_deletes: list = []
     ops_list = bc.load_ops()
     api_list = bc.load_api_aten_names()
     remove_nids = {r["nodeid"] for r in remove}
-    remaining_log_changes = []
     for lc in log_changes:
         nid = lc["nodeid"]
         if nid in remove_nids:
-            continue   # 已被判为删减（双平台通过），不挪
+            continue   # 已被判为删减（双平台通过）
         old_meta = index.get(nid)
         if old_meta is None:
             continue
         old_file = old_meta.get("file", "")
-        # 用新 log 判分类
+        old_cat = old_meta.get("category", "")
         msg = lc.get("log_snippet", "")
         result = bc.classify_by_rules(nid, msg, ops=ops_list, api_names=api_list)
         if result is None or result.target_file is None:
-            # 没命中任何路由（包括 rules[] ops_aclnn 兜底）→ 留人工
-            remaining_log_changes.append(lc)
-            continue
-        new_file = result.target_file
-        new_cat = result.category
-        if new_file == old_file:
-            # 文件没变（只是 category 或 group 变了），也是修改
-            pass
-        # 自动挪
-        modified.append({
-            "nodeid": nid,
-            "source_file": old_file,
-            "old_category": old_meta.get("category", ""),
-            "target_file": new_file,
-            "new_category": new_cat,
-        })
-        # remove 候选里补一条（从旧 entry 删）
-        if not any(r["nodeid"] == nid for r in remove):
-            remove.append({
-                "nodeid": nid, "source_file": old_file,
-                "reason": f"分类变化：{old_meta.get('category','')} → {new_cat}",
+            # 全 miss → 问题性质变了，nodeid 不再属于黑名单范畴
+            # 直接删（从旧 entry 删，不进新 entry）
+            if not any(r["nodeid"] == nid for r in remove):
+                remove.append({
+                    "nodeid": nid, "source_file": old_file,
+                    "reason": f"问题性质变化（不再满足黑名单条件）：{old_cat} → 无匹配路由",
+                })
+            log_changed_deletes.append(nid)
+        else:
+            # 命中新 entry → 自动修改
+            new_file = result.target_file
+            new_cat = result.category
+            if new_file == old_file and new_cat == old_cat:
+                continue   # 分类没变（只可能是同一 file 下 group 变了），跳过
+            modified.append({
+                "nodeid": nid,
+                "source_file": old_file,
+                "old_category": old_cat,
+                "target_file": new_file,
+                "new_category": new_cat,
             })
-        # add 候选里补一条（进新 entry）
-        if not any(a["nodeid"] == nid for a in add):
-            add.append({
-                "nodeid": nid, "target_file": new_file,
-                "category": new_cat,
-                "target_group": getattr(result, "group", None),
-                "group_log": getattr(result, "group_log", None),
-                "matched_op": getattr(result, "matched_op", None),
-                "issue": getattr(result, "issue", ""),
-            })
-        # 命中了就是自动挪成功，不加 remaining
-    log_changes = remaining_log_changes
+            if not any(r["nodeid"] == nid for r in remove):
+                remove.append({
+                    "nodeid": nid, "source_file": old_file,
+                    "reason": f"分类变化：{old_cat} → {new_cat}",
+                })
+            if not any(a["nodeid"] == nid for a in add):
+                add.append({
+                    "nodeid": nid, "target_file": new_file,
+                    "category": new_cat,
+                    "target_group": getattr(result, "group", None),
+                    "group_log": getattr(result, "group_log", None),
+                    "matched_op": getattr(result, "matched_op", None),
+                    "issue": getattr(result, "issue", ""),
+                })
+    log_changes = []   # 全部自动处理完，不再有「人工待处理」
 
     # 4. 候选制品（人工消费；本仓库不落盘黑名单）
     candidates = {"add": add, "annotated": annotated, "remove": remove,
