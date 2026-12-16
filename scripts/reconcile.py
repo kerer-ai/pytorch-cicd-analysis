@@ -677,17 +677,17 @@ def main() -> None:
                                        type_a_entries=type_a_entries,
                                        log_changes=log_changes)
 
-    # 3b. log_changed 自动处理：两种情况都自动，不再留人工
+    # 3b. log_changed 自动处理：
     #     每条 nodeid 用新 log 跑 classify_by_rules 判：
     #       ├─ 命中 routing groups[] 已有 entry → 分类变了，仍是黑名单范畴
     #          → 自动修改（从旧 entry 删 + 进新 entry）
-    #       └─ 全 miss（没任何 entry 能命中）→ 问题性质变了
-    #          （原来 dtype/hardware 不支持，现在变成 flaky / 精度 / gradcheck bug）
-    #          → 自动删减（nodeid 已不再满足黑名单条件）
+    #       └─ 全 miss → 问题性质变了（原来 dtype/hardware 不支持 → 现在 flaky/精度 bug）
+    #          → 不自动删，留人工确认（needs_review.json 含 nodeid / 新 log / 旧 log 组）
     modified: list = []
-    log_changed_deletes: list = []
+    needs_review: list = []   # 全 miss 的 → 留人工确认
     ops_list = bc.load_ops()
     api_list = bc.load_api_aten_names()
+    expected_logs = bc.expected_logs_by_nodeid(type_a_entries)
     remove_nids = {r["nodeid"] for r in remove}
     for lc in log_changes:
         nid = lc["nodeid"]
@@ -701,14 +701,15 @@ def main() -> None:
         msg = lc.get("log_snippet", "")
         result = bc.classify_by_rules(nid, msg, ops=ops_list, api_names=api_list)
         if result is None or result.target_file is None:
-            # 全 miss → 问题性质变了，nodeid 不再属于黑名单范畴
-            # 直接删（从旧 entry 删，不进新 entry）
-            if not any(r["nodeid"] == nid for r in remove):
-                remove.append({
-                    "nodeid": nid, "source_file": old_file,
-                    "reason": f"问题性质变化（不再满足黑名单条件）：{old_cat} → 无匹配路由",
-                })
-            log_changed_deletes.append(nid)
+            # 全 miss → 留人工：nodeid 不再命中任何黑名单路由
+            # 需要人判断：是删（问题性质变了）还是手动重新归类（路由漏了）
+            needs_review.append({
+                "nodeid": nid,
+                "source_file": old_file,
+                "old_category": old_cat,
+                "log_snippet": msg,          # 新报错日志
+                "old_log_group": expected_logs.get(nid, []),  # 旧 entry 的 log[]
+            })
         else:
             # 命中新 entry → 自动修改
             new_file = result.target_file
@@ -736,7 +737,7 @@ def main() -> None:
                     "matched_op": getattr(result, "matched_op", None),
                     "issue": getattr(result, "issue", ""),
                 })
-    log_changes = []   # 全部自动处理完，不再有「人工待处理」
+    log_changes = needs_review   # 改名：现在 log_changes = 全 miss 需人工确认
 
     # 4. 候选制品（人工消费；本仓库不落盘黑名单）
     candidates = {"add": add, "annotated": annotated, "remove": remove,
