@@ -270,18 +270,56 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out, moved=None) -> dict:
 
     # ── 写 patch_out 目录 ─────────────────────────────────────
     os.makedirs(patch_out, exist_ok=True)
+    complete_dir = os.path.join(patch_out, "complete")
+    os.makedirs(complete_dir, exist_ok=True)
     written_patches: dict = {}
     total_bytes = 0
     for filename, diff_lines in per_file_diffs.items():
-        text = "".join(diff_lines)
+        # 1. 加 patch 头部注释（用 # 开头，git apply 会跳过）
+        stem = filename.replace(".json", "")
+        comment = (
+            f"# === Reconcile patch for {filename} ===\n"
+            f"# 应用方式（在 Ascend/pytorch 仓库 ci-test 分支执行）：\n"
+            f"#   git apply -p1 {stem}.patch\n"
+            f"#   # 或先干跑检查：\n"
+            f"#   git apply -p1 --check {stem}.patch\n"
+            f"#   # 完整文件也在 complete/{filename}，可直接替换：\n"
+            f"#   cp complete/{filename} .github/config/blacklist_testccases/conf/{filename}\n"
+            f"#   # 应用后提交：\n"
+            f"#   git add .github/config/blacklist_testccases/conf/{filename} && git commit -m \"chore(blacklist): reconcile update for {filename}\"\n"
+            f"#\n"
+        )
+        text = comment + "".join(diff_lines)
         if text and not text.endswith("\n"):
             text += "\n"
-        stem = filename.replace(".json", "")
         patch_path = os.path.join(patch_out, f"{stem}.patch")
         with open(patch_path, "w", encoding="utf-8", newline="") as f:
             f.write(text)
         written_patches[filename] = patch_path
         total_bytes += len(text)
+
+        # 2. 额外产出 complete/ 目录下的完整 conf 文件
+        #    重新 apply 一次拿 new（per_file_diffs 已经基于它算 diff 了）
+        #    但我们需要重新 serialize——先快速重做一遍
+        path = os.path.join(conf_dir, filename)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if filename == bc.FILE_PLATFORM:
+            if filename in removes_by:
+                _apply_removes(data, filename, removes_by[filename])
+            if purged:
+                for key in ("passed_a3", "passed_a5"):
+                    data[key] = [n for n in data.get(key, []) if n not in purged]
+            if moved:
+                _apply_moves(data, moved)
+        else:
+            if filename in adds_by:
+                _apply_adds(data, filename, adds_by[filename])
+            if filename in removes_by:
+                _apply_removes(data, filename, removes_by[filename])
+        complete_path = os.path.join(complete_dir, filename)
+        with open(complete_path, "w", encoding="utf-8", newline="") as f:
+            f.write(_serialize_conf(filename, data))
 
     # summary.json 方便上游看每个 patch 的体量
     summary_path = os.path.join(patch_out, "summary.json")
@@ -463,33 +501,24 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
             "**应用方式**（在上游仓库执行，不在本仓库）：",
             "",
             "```bash",
-            "# 1. clone 上游仓库（本仓库是独立分析仓库，不存黑名单副本）",
+            "# 方式 A：直接用完整文件替换（推荐，制品里 out/patches/complete/ 有完整 conf）",
             "git clone git@code.com:Ascend/pytorch.git",
             "cd pytorch && git checkout ci-test",
-            "",
-            "# 2. 下载本 run 的 patches 目录（从 GitHub artifacts 里取）",
-            "#    解压后放到 Ascend/pytorch 仓库根目录的 patches/",
-            "",
-            "# 3. 一键应用（本仓库提供的脚本，先干跑检查再真正 apply）",
-            "#    脚本位置：pytorch-cicd-analysis/scripts/apply_patches.py",
-            "#    方式 A：把 apply_patches.py 拷到上游仓库根目录，然后：",
-            "python apply_patches.py patches/",
-            "",
-            "#    方式 B：直接传多个文件：",
-            "python apply_patches.py patches/dtype_unsupported_testcases.patch",
-            "                          patches/hardware_unsupported_testcases.patch",
-            "",
-            "#    方式 C：只干跑（检查能否干净 apply，不真改文件）：",
-            "python apply_patches.py patches/ --dry-run",
-            "",
-            "#    方式 D：指定 GitHub run_id 自动下载 artifact 并应用（需要 gh CLI）：",
-            "python apply_patches.py --from-artifact kerer-ai/pytorch-cicd-analysis --run-id <RUN_ID>",
-            "",
-            "# 4. 检查 diff，确认没问题后提交",
+            "# 从 artifact 下载 complete/ 目录，然后：",
+            "cp complete/*.json .github/config/blacklist_testccases/conf/",
             "git diff .github/config/blacklist_testccases/conf/",
             "git add .github/config/blacklist_testccases/conf/",
             'git commit -m "chore(blacklist): reconcile run no.xxx"',
             "git push",
+            "",
+            "# 方式 B：patch 文件应用（每个 patch 顶部注释自带命令）",
+            "git apply -p1 out/patches/dtype_unsupported_testcases.patch",
+            "git apply -p1 out/patches/hardware_unsupported_testcases.patch",
+            "# 或先干跑检查：",
+            "git apply -p1 --check out/patches/temporary_skiped_grouped.patch",
+            "",
+            "# 方式 C：通过 workflow_dispatch 直接推上游（本仓库手动触发时勾选 push_to_upstream）",
+            "#   需要在本仓库 secrets 里配置 UPSTREAM_PUSH_TOKEN（Ascend/pytorch 写权限 PAT）",
             "```",
             "",
             "**running_skiped_testcases.json 的改动**不产 patch（结构复杂，补丁易改错），需手动删除对应 nodeid。",

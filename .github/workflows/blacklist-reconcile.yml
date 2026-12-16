@@ -51,6 +51,11 @@ on:
         required: false
         default: false
         type: boolean
+      push_to_upstream:
+        description: '直接推完整 conf 到 Ascend/pytorch ci-test 分支（需 secrets.UPSTREAM_PUSH_TOKEN）'
+        required: false
+        default: false
+        type: boolean
 
 # contents: write 供提交补丁回本仓库；拉上游仅用 secrets.ASCEND_PAT
 permissions:
@@ -223,3 +228,61 @@ jobs:
           git pull --rebase origin main
           git push
           echo "- 补丁已提交: \`blacklist_updates/$(date -u +%Y-%m-%d)_${RUN_ID}/\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # 9. 手动触发且勾选 push_to_upstream 时，把完整 conf 推到 Ascend/pytorch ci-test
+      #    默认不勾，避免 schedule 自动触发时直接改上游
+      - name: Push complete conf to upstream ci-test
+        if: ${{ inputs.push_to_upstream }}
+        env:
+          UPSTREAM_PUSH_TOKEN: ${{ secrets.UPSTREAM_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          COMPLETE_DIR="out/patches/complete"
+          if [ ! -d "$COMPLETE_DIR" ] || [ -z "$(ls -A "$COMPLETE_DIR" 2>/dev/null)" ]; then
+            echo "complete/ 目录为空（无变更），跳过推送"
+            echo "- 上游 ci-test 无变更" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "$UPSTREAM_PUSH_TOKEN" ]; then
+            echo "❌ secrets.UPSTREAM_PUSH_TOKEN 未配置，无法推上游"
+            echo "- ❌ 推送跳过：缺少 secrets.UPSTREAM_PUSH_TOKEN" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          echo "📤 准备推完整 conf 到 Ascend/pytorch ci-test ..."
+          echo "  complete/ 文件："
+          ls -la "$COMPLETE_DIR"
+
+          UPSTREAM_URL="https://x-access-token:${UPSTREAM_PUSH_TOKEN}@github.com/${UPSTREAM_REPO}.git"
+          CONF_REL=".github/config/blacklist_testccases/conf"
+
+          # 拉上游 ci-test 到临时目录（避免污染当前工作区）
+          TMPDIR=$(mktemp -d)
+          echo "  clone 上游 ci-test → $TMPDIR"
+          git clone --depth 1 --branch ci-test "$UPSTREAM_URL" "$TMPDIR"
+
+          # 用 complete/ 的完整文件覆盖上游 conf 目录
+          mkdir -p "$TMPDIR/$CONF_REL"
+          cp "$COMPLETE_DIR"/*.json "$TMPDIR/$CONF_REL/"
+          echo "  已覆盖 $TMPDIR/$CONF_REL/ 下的 conf 文件"
+
+          # 先 rebase 上游最新再 push（避免快照落后被拒）
+          cd "$TMPDIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin ci-test
+          git diff --stat HEAD "$CONF_REL/"
+          git add "$CONF_REL/"
+          if git diff --cached --quiet; then
+            echo "  无实际变更，跳过 commit"
+          else
+            git commit -m "chore(blacklist): reconcile auto-push (run ${{ github.run_id }})"
+            git pull --rebase origin ci-test || {
+              echo "❌ rebase 冲突：上游 ci-test 有并发提交，请手动处理"
+              echo "- ❌ 推送跳过：上游 ci-test 并发冲突" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            }
+            git push origin HEAD:ci-test
+            echo "✅ 已推到 ${UPSTREAM_REPO}#ci-test"
+            echo "- ✅ 完整 conf 已推到 \`${UPSTREAM_REPO}#ci-test\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
