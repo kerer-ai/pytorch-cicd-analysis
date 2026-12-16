@@ -13,7 +13,7 @@
           ]
         },
         {
-          "name": "hw_contiguous_operator_format",
+          "name": "hw_contiguous_memory",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5314, https://gitcode.com/Ascend/pytorch/issues/6005, https://gitcode.com/Ascend/pytorch/issues/6009, https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "NPU contiguous operator only supported contiguous memory format",
