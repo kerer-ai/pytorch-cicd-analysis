@@ -6,14 +6,14 @@
       "note": "硬件能力限制：double/complex、contiguous/内存格式、8 维上限",
       "groups": [
         {
-          "name": "hw_000_cannot_be_larger_than_8_dimens",
+          "name": "hw_dimension_too_large",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/6011",
           "log": [
             "cannot be larger than 8 dimensions"
           ]
         },
         {
-          "name": "hw_001_NPU_contiguous_operator_only_s",
+          "name": "hw_contiguous_operator_format",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5314, https://gitcode.com/Ascend/pytorch/issues/6005, https://gitcode.com/Ascend/pytorch/issues/6009, https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "NPU contiguous operator only supported contiguous memory format",
@@ -22,35 +22,35 @@
           ]
         },
         {
-          "name": "hw_002_not_implemented_for_DT_COMPLEX",
+          "name": "hw_dt_complex_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5314",
           "log": [
             "not implemented for DT_COMPLEX"
           ]
         },
         {
-          "name": "hw_003_not_implemented_for_DT_DOUBLE",
+          "name": "hw_dt_double_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/6005",
           "log": [
             "not implemented for DT_DOUBLE"
           ]
         },
         {
-          "name": "hw_004_Torch_not_compiled_with_CUDA_e",
+          "name": "hw_torch_not_compiled_cuda",
           "issue": "",
           "log": [
             "Torch not compiled with CUDA enabled|test/distributed/rpc/cuda/test_tensorpipe_agent.py"
           ]
         },
         {
-          "name": "hw_005_The_operator_does_not_support",
+          "name": "hw_op_not_support_complex",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "The operator does not support the complex number type"
           ]
         },
         {
-          "name": "hw_006_Self_dtype_DT_COMPLEX128_shoul",
+          "name": "hw_self_dtype_complex_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Self dtype DT_COMPLEX128 should be in dtype support list",
@@ -60,14 +60,14 @@
           ]
         },
         {
-          "name": "hw_007_DT_DOUBLE_should_be_in_dtype_s",
+          "name": "hw_dt_double_in_support_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5155",
           "log": [
             "DT_DOUBLE should be in dtype support list"
           ]
         },
         {
-          "name": "hw_008_has_incorrect_dtype_DT_COMPLEX",
+          "name": "hw_incorrect_dtype_complex",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "has incorrect dtype DT_COMPLEX128",
@@ -75,7 +75,7 @@
           ]
         },
         {
-          "name": "hw_009_promoteType_dtype_DT_COMPLEX64",
+          "name": "hw_promote_type_complex",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5164",
           "log": [
             "promoteType dtype DT_COMPLEX64 should be in dtype support list",
@@ -84,14 +84,14 @@
           ]
         },
         {
-          "name": "hw_010_Type_promoting_not_supported",
+          "name": "hw_type_promoting_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5151",
           "log": [
             "Type promoting not supported. Got Double and Float"
           ]
         },
         {
-          "name": "hw_011_expected_dtype_is_DT_FLOAT_but",
+          "name": "hw_expected_dtype_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "expected dtype is DT_FLOAT but found DT_DOUBLE",
@@ -100,14 +100,14 @@
           ]
         },
         {
-          "name": "hw_012_All_tensors_must_have_the_same",
+          "name": "hw_multi_tensor_dtype_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5151",
           "log": [
             "All tensors must have the same dtype, got input1: double, input2: double, weight: float, bias: float"
           ]
         },
         {
-          "name": "hw_013_out_cannot_be_DT_COMPLEX128_s",
+          "name": "hw_out_dtype_complex_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "out cannot be DT_COMPLEX128, should be in dtype support list",
@@ -115,21 +115,21 @@
           ]
         },
         {
-          "name": "hw_014_AICPU_does_not_support_DT_COMP",
+          "name": "hw_aicpu_not_support_complex",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5917",
           "log": [
             "AICPU does not support DT_COMPLEX64 for Index"
           ]
         },
         {
-          "name": "hw_015_expected_dtype_is_DT_DOUBLE_bu",
+          "name": "hw_expected_dtype_double_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5200",
           "log": [
             "expected dtype is DT_DOUBLE but found DT_FLOAT16"
           ]
         },
         {
-          "name": "hw_016_E_dtype_pected_self_dtype_dty",
+          "name": "hw_self_target_dtype_promotable",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/6056",
           "log": [
             "E{dtype}pected self dtype {dtype} dtype {dtype} to be promotable but check failed",
@@ -138,91 +138,91 @@
           ]
         },
         {
-          "name": "hw_017_DataType_support_list_is_got_d",
+          "name": "hw_dtype_support_list_got",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "DataType support list is|got data type is DT_DOUBLE"
           ]
         },
         {
-          "name": "hw_018_complex_for_input_is_not_imple",
+          "name": "hw_complex_input_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "complex for input is not implemented"
           ]
         },
         {
-          "name": "hw_019_but_found_input_DT_COMPLEX128",
+          "name": "hw_input_complex_sigma_double",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5917",
           "log": [
             "but found input DT_COMPLEX128 and sigma DT_DOUBLE"
           ]
         },
         {
-          "name": "hw_020_not_implemented_for_ComplexDo",
+          "name": "hw_complex_double_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "not implemented for 'ComplexDouble'"
           ]
         },
         {
-          "name": "hw_021_not_implemented_for_ComplexFl",
+          "name": "hw_complex_float_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "not implemented for 'ComplexFloat'"
           ]
         },
         {
-          "name": "hw_022_Input_dtype_should_be_either_f",
+          "name": "hw_input_dtype_complex128_invalid",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "Input dtype should be either floating point or complex dtypes. Got self DT_COMPLEX128 and target DT_COMPLEX128 instead"
           ]
         },
         {
-          "name": "hw_023_Input_dtype_should_be_either_f",
+          "name": "hw_input_dtype_complex64_invalid",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "Input dtype should be either floating point or complex dtypes. Got self DT_COMPLEX64 and target DT_COMPLEX64 instead"
           ]
         },
         {
-          "name": "hw_024_Out_dtype_DT_COMPLEX64_should",
+          "name": "hw_out_dtype_complex64_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "Out dtype DT_COMPLEX64 should be in dtype support list"
           ]
         },
         {
-          "name": "hw_025_expected_dtype_Half_but_got_dt",
+          "name": "hw_half_but_got_complexhalf",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5314, https://gitcode.com/Ascend/pytorch/issues/5176",
           "log": [
             "expected dtype Half but got dtype ComplexHalf"
           ]
         },
         {
-          "name": "hw_026_expected_dtype_is_DT_BOOL_but",
+          "name": "hw_bool_but_found_complex128",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5198",
           "log": [
             "expected dtype is DT_BOOL but found DT_COMPLEX128"
           ]
         },
         {
-          "name": "hw_027_expected_dtype_is_DT_BOOL_but",
+          "name": "hw_bool_but_found_complex64",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5198",
           "log": [
             "expected dtype is DT_BOOL but found DT_COMPLEX64"
           ]
         },
         {
-          "name": "hw_028_the_output_given_to_float_powe",
+          "name": "hw_float_power_result_double",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5642",
           "log": [
             "the output given to float_power has dtype Float but the operation's result requires dtype Double"
           ]
         },
         {
-          "name": "hw_029_type_DT_DOUBLE_should_be_in_dt",
+          "name": "hw_dt_double_in_support",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5642",
           "log": [
             "type DT_DOUBLE should be in dtype support list"
@@ -236,7 +236,7 @@
       "note": "算子 dtype 覆盖不足、aclnn 调用失败、算子级 CANN 约束",
       "groups": [
         {
-          "name": "dtype_001_not_implemented_for_DT_UINT16",
+          "name": "dt_uint16_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "not implemented for DT_UINT16",
@@ -249,7 +249,7 @@
           ]
         },
         {
-          "name": "dtype_002_not_implemented_for_DT_INT16",
+          "name": "dt_int16_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "not implemented for DT_INT16",
@@ -258,7 +258,7 @@
           ]
         },
         {
-          "name": "dtype_003_scalar_type_UInt16is_not_surpp",
+          "name": "dt_scalar_uint16_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5139",
           "log": [
             "scalar_type:UInt16is not surpported",
@@ -267,35 +267,35 @@
           ]
         },
         {
-          "name": "dtype_004_The_dtype_or_format_of_the_act",
+          "name": "dt_opdef_format_inconsistent",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "The dtype or format of the actual input or output parameter of the operator is inconsistent with that defined in the operator prototype OpDef"
           ]
         },
         {
-          "name": "dtype_005_not_implemented_for_DT_INT8",
+          "name": "dt_int8_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "not implemented for DT_INT8"
           ]
         },
         {
-          "name": "dtype_006_not_implemented_for_DT_BOOL",
+          "name": "dt_bool_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "not implemented for DT_BOOL"
           ]
         },
         {
-          "name": "dtype_007_has_incorrect_dtype_DT_DOUBLE",
+          "name": "dt_incorrect_dtype_double",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "has incorrect dtype DT_DOUBLE"
           ]
         },
         {
-          "name": "dtype_008_Self_dtype_DT_INT16_should_be",
+          "name": "dt_self_int16_not_in_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Self dtype DT_INT16 should be in dtype support list",
@@ -306,63 +306,63 @@
           ]
         },
         {
-          "name": "dtype_009_Dtypes_torch_float32_and_torch",
+          "name": "dt_float32_not_equal_float64",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5642",
           "log": [
             "Dtypes torch.float32 and torch.float64 are not equal!"
           ]
         },
         {
-          "name": "dtype_010_requires_rank_0",
+          "name": "dt_requires_rank_gt_zero",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/6058",
           "log": [
             "requires rank > 0"
           ]
         },
         {
-          "name": "dtype_011_not_implemented_for_DT_BFLOAT1",
+          "name": "dt_bfloat16_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "not implemented for DT_BFLOAT16"
           ]
         },
         {
-          "name": "dtype_012_RNN_input_dtype_torch_float64",
+          "name": "dt_rnn_input_weight_dtype_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5151",
           "log": [
             "RNN input dtype (torch.float64) does not match weight dtype (torch.float32)"
           ]
         },
         {
-          "name": "dtype_013_interpolationMode_2_should_be",
+          "name": "dt_interpolationmode_out_of_range",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5913",
           "log": [
             "interpolationMode 2 should be in range [0, 1]"
           ]
         },
         {
-          "name": "dtype_014_Input_type_double_and_bias_t",
+          "name": "dt_input_bias_type_not_same",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5151",
           "log": [
             "Input type (double) and bias type (float) should be the same"
           ]
         },
         {
-          "name": "dtype_015_Input_type_npuDoubleType_and",
+          "name": "dt_input_weight_type_not_same",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5151",
           "log": [
             "Input type (npuDoubleType) and weight type (npuFloatType) should be the same"
           ]
         },
         {
-          "name": "dtype_016_Dtypes_torch_float64_and_torch",
+          "name": "dt_float64_not_equal_float32",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5156",
           "log": [
             "Dtypes torch.float64 and torch.float32 are not equal!"
           ]
         },
         {
-          "name": "dtype_017_has_incorrect_dtype_DT_INT64",
+          "name": "dt_incorrect_dtype_int64",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "has incorrect dtype DT_INT64",
@@ -370,91 +370,91 @@
           ]
         },
         {
-          "name": "dtype_018_not_implemented_for_DT_FLOAT8",
+          "name": "dt_float8_e4m3_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5913",
           "log": [
             "not implemented for DT_FLOAT8_E4M3FN"
           ]
         },
         {
-          "name": "dtype_019_dtype_mismatch_float64_cl",
+          "name": "dt_numpy_float32_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5150",
           "log": [
             "dtype mismatch: float64 != <class 'numpy.float32'>"
           ]
         },
         {
-          "name": "dtype_020_input_must_be_half_float_int",
+          "name": "dt_input_dtype_requirement",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "input must be half, float, int or short or bfloat16"
           ]
         },
         {
-          "name": "dtype_021_not_implemented_for_ComplexHa",
+          "name": "dt_complex_half_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "not implemented for 'ComplexHalf'"
           ]
         },
         {
-          "name": "dtype_022_not_implemented_for_DT_FLOAT16",
+          "name": "dt_float16_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5168",
           "log": [
             "not implemented for DT_FLOAT16"
           ]
         },
         {
-          "name": "dtype_023_Format_of_real_imag_and_out_s",
+          "name": "dt_complex_real_imag_format",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Format of real, imag and out should be equal, real [NCL], imag [ND], out [NCL]"
           ]
         },
         {
-          "name": "dtype_024_BComplex32_has_not_been_suppor",
+          "name": "dt_bcomplex32_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "BComplex32 has not been supported"
           ]
         },
         {
-          "name": "dtype_025_not_implemented_for_DT_FLOAT8",
+          "name": "dt_float8_e5m2_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "not implemented for DT_FLOAT8_E5M2"
           ]
         },
         {
-          "name": "dtype_026_The_size_of_tensor_self_10_1",
+          "name": "dt_exponent_tensor_size_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "The size of tensor self [10, 10] must match the size of tensor exponent [11, 11]"
           ]
         },
         {
-          "name": "dtype_027_The_size_of_tensor_selfRef_10",
+          "name": "dt_other_tensor_size_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "The size of tensor selfRef [10, 10] must match the size of tensor other [11, 11]"
           ]
         },
         {
-          "name": "dtype_028_not_implemented_for_DT_FLOAT",
+          "name": "dt_float_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "not implemented for DT_FLOAT"
           ]
         },
         {
-          "name": "dtype_029_Integers_to_negative_integer_p",
+          "name": "dt_negative_integer_power",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5917",
           "log": [
             "Integers to negative integer powers are not allowed"
           ]
         },
         {
-          "name": "dtype_030_has_incorrect_dtype_DT_BFLOAT1",
+          "name": "dt_incorrect_dtype_bfloat16",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/6056",
           "log": [
             "has incorrect dtype DT_BFLOAT16",
@@ -463,7 +463,7 @@
           ]
         },
         {
-          "name": "dtype_031_Float8_e4m3fnuz_has_not_been_s",
+          "name": "dt_float8_fnuz_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5199, https://gitcode.com/Ascend/pytorch/issues/5315, https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "Float8_e4m3fnuz has not been supported",
@@ -471,7 +471,7 @@
           ]
         },
         {
-          "name": "dtype_032_DT_INT16_should_be_in_dtype_su",
+          "name": "dt_int16_not_in_support_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "DT_INT16 should be in dtype support list",
@@ -480,35 +480,35 @@
           ]
         },
         {
-          "name": "dtype_033_not_implemented_for_DT_FLOAT8",
+          "name": "dt_float8_e8m0_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "not implemented for DT_FLOAT8_E8M0"
           ]
         },
         {
-          "name": "dtype_034_dtype_mismatch_torch_float32",
+          "name": "dt_float32_float64_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5642",
           "log": [
             "dtype mismatch: torch.float32 != torch.float64"
           ]
         },
         {
-          "name": "dtype_035_expected_dtype_Float_but_got_d",
+          "name": "dt_expected_float_got_double",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5202",
           "log": [
             "expected dtype Float but got dtype Double"
           ]
         },
         {
-          "name": "dtype_036_expected_dtype_DT_INT8_should",
+          "name": "dt_int8_not_in_support_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "expected dtype DT_INT8 should be in dtype support list"
           ]
         },
         {
-          "name": "dtype_037_expected_dtype_is_DT_FLOAT_but",
+          "name": "dt_expected_float_got_float16",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "expected dtype is DT_FLOAT but found DT_FLOAT16",
@@ -518,14 +518,14 @@
           ]
         },
         {
-          "name": "dtype_038_Self_dtype_DT_BOOL_should_be_i",
+          "name": "dt_bool_not_in_support_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Self dtype DT_BOOL should be in dtype support list"
           ]
         },
         {
-          "name": "dtype_039_expected_dtype_is_DT_BOOL_but",
+          "name": "dt_expected_bool_got_int16",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "expected dtype is DT_BOOL but found DT_INT16",
@@ -535,35 +535,35 @@
           ]
         },
         {
-          "name": "dtype_040_expected_dtype_is_DT_BOOL_but",
+          "name": "dt_expected_bool_got_uint8",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "expected dtype is DT_BOOL but found DT_UINT8"
           ]
         },
         {
-          "name": "dtype_041_expected_dtype_Int_but_got_dty",
+          "name": "dt_expected_int_got_long",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "expected dtype Int but got dtype Long"
           ]
         },
         {
-          "name": "dtype_042_not_implemented_for_DT_FLOAT4",
+          "name": "dt_float4_not_implemented",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "not implemented for DT_FLOAT4_E2M1"
           ]
         },
         {
-          "name": "dtype_043_Input_format_only_supports_NC",
+          "name": "dt_input_format_ncl_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "Input format only supports [NCDHW, NDHWC, ND] format, but format is [NCL]"
           ]
         },
         {
-          "name": "dtype_044_Bits16_has_not_been_supported",
+          "name": "dt_bits_format_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "Bits16 has not been supported",
@@ -574,56 +574,56 @@
           ]
         },
         {
-          "name": "dtype_045_expected_dtype_Float_but_got_d",
+          "name": "dt_expected_float_got_long",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5202",
           "log": [
             "expected dtype Float but got dtype Long"
           ]
         },
         {
-          "name": "dtype_046_call_aclnnLogSpace_failed_err",
+          "name": "dt_aclnnLogSpace_failed",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnLogSpace failed, error code is 161002"
           ]
         },
         {
-          "name": "dtype_047_call_aclnnGroupNorm_failed_Exp",
+          "name": "dt_aclnnGroupNorm_failed",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnGroupNorm failed|Expected eps to be greater than 0"
           ]
         },
         {
-          "name": "dtype_048_Index_tensor_must_have_the_sam",
+          "name": "dt_index_tensor_dim_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Index tensor must have the same number of dimensions as input tensor|call aclnnGather failed, error code is 161002"
           ]
         },
         {
-          "name": "dtype_049_RuntimeError_not_raised_in_xlo",
+          "name": "dt_runtimeerror_not_raised",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "RuntimeError not raised|in xlogy_inplace_variant_helper"
           ]
         },
         {
-          "name": "dtype_050_call_aclnnInplaceCopy_failed",
+          "name": "dt_aclnnInplaceCopy_failed",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnInplaceCopy failed, error code is 561103"
           ]
         },
         {
-          "name": "dtype_051_self_and_batch1_batch2_should",
+          "name": "dt_batch_tensor_empty_check",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "self and batch1@batch2 should be both empty tensors, or not"
           ]
         },
         {
-          "name": "dtype_052_Result_type_var_cast_to_the",
+          "name": "dt_result_type_cast_failed",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "Result type {var} cast to the desired output type {var}",
@@ -632,343 +632,343 @@
           ]
         },
         {
-          "name": "dtype_053_call_aclnnMaxPool3dWithArgmax",
+          "name": "dt_maxpool3d_dilation_check",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnMaxPool3dWithArgmax|The value of dilation should be equal 1"
           ]
         },
         {
-          "name": "dtype_054_unitriangular_mode_only_suppor",
+          "name": "dt_unitriangular_only_supports_float",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "unitriangular mode only support float"
           ]
         },
         {
-          "name": "dtype_055_pads_of_aclnnConvolutionGetWor",
+          "name": "dt_conv_workspace_shape_incorrect",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "pads of aclnnConvolutionGetWorkspaceSize have incorrect shapes"
           ]
         },
         {
-          "name": "dtype_056_call_aclnnConvolutionBackward",
+          "name": "dt_conv_backward_padding_check",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnConvolutionBackward failed|the value of outputPadding must be less than or equal to stride"
           ]
         },
         {
-          "name": "dtype_057_The_process_exits_for_this_inn",
+          "name": "dt_aclnnReflectionPad2d_inner_error",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "The process exits for this inner error, and the current working operator name is aclnnReflectionPad2d"
           ]
         },
         {
-          "name": "dtype_058_Tensor_with_dtype_torch_float3",
+          "name": "dt_float32_not_expected_float64",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5642",
           "log": [
             "Tensor with dtype torch.float32 is not the expected dtype of torch.float64"
           ]
         },
         {
-          "name": "dtype_059_call_aclnnConvolutionBackward",
+          "name": "dt_conv_backward_tiling_failed",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnConvolutionBackward failed|Failed to execute tiling"
           ]
         },
         {
-          "name": "dtype_060_call_aclnnConvolutionBackward",
+          "name": "dt_conv_backward_empty_tensor",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnConvolutionBackward failed|The calculation with empty tensor failed, Conv3DBackpropInput return nullptr"
           ]
         },
         {
-          "name": "dtype_061_not_implemented_for_index_dtyp",
+          "name": "dt_index_dtype_int8_not_impl",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "not implemented for index dtype DT_INT8"
           ]
         },
         {
-          "name": "dtype_062_Autograd_not_support_dtype_Lo",
+          "name": "dt_autograd_not_support_long",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5177",
           "log": [
             "Autograd not support dtype: Long"
           ]
         },
         {
-          "name": "dtype_063_Self_dtype_DT_UINT16_and_value",
+          "name": "dt_uint16_int64_promote_failed",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "Self dtype DT_UINT16 and value dtype DT_INT64 can not promote dtype."
           ]
         },
         {
-          "name": "dtype_064_call_aclnnCat_failed_Format_of",
+          "name": "dt_aclnnCat_format_unequal",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "call aclnnCat failed|Format of tensors should be equal"
           ]
         },
         {
-          "name": "dtype_065_Expected_both_tensors_to_have",
+          "name": "dt_tensor_dtype_mismatch_float",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Expected both tensors to have same dtype, but found self DT_FLOAT and tensor DT_FLOAT16."
           ]
         },
         {
-          "name": "dtype_066_call_aclnnConvolution_failed_F",
+          "name": "dt_conv_tiling_failed",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnConvolution failed|Failed to execute tiling"
           ]
         },
         {
-          "name": "dtype_067_aten_arange_start_step_orig_d",
+          "name": "dt_arange_orig_dtype_float64",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5642",
           "log": [
             "aten.arange.start_step, orig.dtype: torch.float64"
           ]
         },
         {
-          "name": "dtype_068_Expected_both_tensors_to_have",
+          "name": "dt_input_sigma_dtype_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5917",
           "log": [
             "Expected both tensors to have same dtype, but found input DT_COMPLEX64 and sigma DT_FLOAT"
           ]
         },
         {
-          "name": "dtype_069_The_supported_dtypes_for_nn_fu",
+          "name": "dt_pdist_supported_dtypes_incorrect",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/6005",
           "log": [
             "The supported dtypes for nn.functional.pdist on device type npu are incorrect"
           ]
         },
         {
-          "name": "dtype_070_The_supported_dtypes_for_stft",
+          "name": "dt_stft_supported_dtypes_incorrect",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "The supported dtypes for stft on device type npu are incorrect"
           ]
         },
         {
-          "name": "dtype_071_call_aclnnGridSampler3D_failed",
+          "name": "dt_gridsampler_batch_size_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5913",
           "log": [
             "call aclnnGridSampler3D failed|expect input grid and out to have same batch size"
           ]
         },
         {
-          "name": "dtype_072_call_aclnnBatchNorm_failed_For",
+          "name": "dt_batchnorm_format_unequal",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnBatchNorm failed|Format of input and output should be equal"
           ]
         },
         {
-          "name": "dtype_073_Out_type_should_be_integral_bu",
+          "name": "dt_out_type_should_be_integral",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Out type should be integral but got DT_BOOL"
           ]
         },
         {
-          "name": "dtype_074_Self_and_exponent_dtype_are_bo",
+          "name": "dt_bool_exponent_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "Self and exponent dtype are bool is not supported"
           ]
         },
         {
-          "name": "dtype_075_padding_size_should_be_less_th",
+          "name": "dt_padding_exceeds_self_dim",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "padding size should be less than the corresponding self dimension"
           ]
         },
         {
-          "name": "dtype_076_Dim_of_self_should_be_last_2_d",
+          "name": "dt_self_not_last_2_dims",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Dim of self should be last 2 dims"
           ]
         },
         {
-          "name": "dtype_077_call_aclnnTriu_failed_The_self",
+          "name": "dt_self_tensor_min_2_dim",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnTriu failed|The self tensor must have at least 2 dimensions"
           ]
         },
         {
-          "name": "dtype_078_call_aclnnAddmm_failed_The_k_a",
+          "name": "dt_addmm_k_axis_mismatch",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnAddmm failed|The k-axis of the two inputs are different"
           ]
         },
         {
-          "name": "dtype_079_The_values_for_attribute_dtyp",
+          "name": "dt_attr_dtype_float64_ne_float32",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5150",
           "log": [
             "The values for attribute 'dtype' do not match: torch.float64 != torch.float32"
           ]
         },
         {
-          "name": "dtype_080_The_values_for_attribute_dtyp",
+          "name": "dt_attr_dtype_float32_ne_float64",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5150",
           "log": [
             "The values for attribute 'dtype' do not match: torch.float32 != torch.float64"
           ]
         },
         {
-          "name": "dtype_081_input_must_be_half_float_or_b",
+          "name": "dt_input_half_float_bfloat16",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "input must be half, float or bfloat16"
           ]
         },
         {
-          "name": "dtype_082_input_must_be_half_float_or",
+          "name": "dt_input_half_float_or_bfloat16",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "input must be half, float, or bfloat16"
           ]
         },
         {
-          "name": "dtype_083_Object_comparison_failed_torc",
+          "name": "dt_obj_cmp_float32_ne_float64",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5642",
           "log": [
             "Object comparison failed: torch.float32 != torch.float64"
           ]
         },
         {
-          "name": "dtype_084_Object_comparison_failed_torc",
+          "name": "dt_obj_cmp_float64_ne_float32",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5642",
           "log": [
             "Object comparison failed: torch.float64 != torch.float32"
           ]
         },
         {
-          "name": "dtype_085_promoteType_dtype_DT_UINT8_sho",
+          "name": "dt_promote_uint8_not_in_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "promoteType dtype DT_UINT8 should be in dtype support list"
           ]
         },
         {
-          "name": "dtype_086_promoteType_dtype_DT_INT8_shou",
+          "name": "dt_promote_int8_not_in_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "promoteType dtype DT_INT8 should be in dtype support list"
           ]
         },
         {
-          "name": "dtype_087_Promote_type_DT_INT8_should_be",
+          "name": "dt_int8_promote_not_in_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Promote type DT_INT8 should be in dtype support list"
           ]
         },
         {
-          "name": "dtype_088_input_must_be_half_or_float_or",
+          "name": "dt_input_half_float_int32_bf16",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "input must be half or float or int32 or bfloat16"
           ]
         },
         {
-          "name": "dtype_089_input_must_be_half_float_int",
+          "name": "dt_input_half_float_int32_bf16_v2",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5415",
           "log": [
             "input must be half, float, int32 or bfloat16"
           ]
         },
         {
-          "name": "dtype_090_Promote_type_DT_INT16_should_b",
+          "name": "dt_int16_promote_not_in_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "Promote type DT_INT16 should be in dtype support list"
           ]
         },
         {
-          "name": "dtype_091_Input_x1_tensor_and_pertoken_s",
+          "name": "dt_scaled_mm_v2_per_token_scale",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Input x1 tensor and pertoken_scale tensor's transpose are not same|torch._scaled_mm_v2"
           ]
         },
         {
-          "name": "dtype_092_the_shape_dim_of_x1Scale_perto",
+          "name": "dt_quantmatmul_scale_1d_req",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "the shape dim of x1Scale(pertokenScale) must be 1D|call aclnnQuantMatmulV5 failed"
           ]
         },
         {
-          "name": "dtype_093_call_aclnnConvolutionBackward",
+          "name": "dt_conv_backward_viewcopy_nullptr",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnConvolutionBackward failed|The output viewprocess failed, gradInput with ViewCopy return nullptr"
           ]
         },
         {
-          "name": "dtype_094_call_aclnnConvolutionBackward",
+          "name": "dt_conv_backward_shape_check",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "call aclnnConvolutionBackward failed|Check whether the shape of input/output tensor is correct"
           ]
         },
         {
-          "name": "dtype_095_Could_not_run_aten_scaled_a",
+          "name": "dt_cpu_backend_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "Could not run 'aten::_scaled_addmm.out' with arguments from the 'CPU' backend"
           ]
         },
         {
-          "name": "dtype_096_TritonTemplate_init_got",
+          "name": "dt_triton_unexpected_kwarg",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5315",
           "log": [
             "TritonTemplate.__init__() got an unexpected keyword argument 'prologue_loads_all_inputs'"
           ]
         },
         {
-          "name": "dtype_097_The_sort_axis_value_is_not_sup",
+          "name": "dt_sort_axis_bf16_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "The sort axis value is not support 1 when input type is BF16"
           ]
         },
         {
-          "name": "dtype_098_The_dim_axis_value_is_not_supp",
+          "name": "dt_dim_axis_bf16_not_supported",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5317",
           "log": [
             "The dim axis value is not support 1 when input type is BF16"
           ]
         },
         {
-          "name": "dtype_099_type_DT_INT32_should_be_in_dty",
+          "name": "dt_int32_not_in_support_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5909",
           "log": [
             "type DT_INT32 should be in dtype support list"
           ]
         },
         {
-          "name": "dtype_100_type_DT_INT64_should_be_in_dty",
+          "name": "dt_int64_not_in_support_list",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5909",
           "log": [
             "type DT_INT64 should be in dtype support list"
           ]
         },
         {
-          "name": "dtype_101_aten_to_copy_default_orig_dt",
+          "name": "dt_to_copy_orig_dtype_float32",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/5642",
           "log": [
             "aten._to_copy.default, orig.dtype: torch.float32"
@@ -977,7 +977,7 @@
       ],
       "rules": [
         {
-          "name": "ops_aclnn",
+          "name": "rl_ops_aclnn",
           "type": "ops",
           "source": "disabled_ops.json",
           "category": "dtype not supported",
@@ -992,7 +992,7 @@
       "category": "temporarily skipped",
       "groups": [
         {
-          "name": "temp_sparse_csr_contiguous",
+          "name": "tp_sparse_csr_contiguous",
           "issue": "https://gitcode.com/Ascend/pytorch/issues/6026",
           "log": [
             "expected {var} to be a contiguous tensor per batch",
@@ -1003,7 +1003,7 @@
       ],
       "rules": [
         {
-          "name": "api_aten_temporary",
+          "name": "rl_api_aten_temporary",
           "type": "api_aten",
           "source": "disabled_api_aten.json",
           "category": "temporarily skipped",
@@ -1023,7 +1023,7 @@
       "groups": [],
       "rules": [
         {
-          "name": "platform_passed",
+          "name": "rl_platform_passed",
           "type": "passed_platform",
           "fields": [
             "passed_a3",
