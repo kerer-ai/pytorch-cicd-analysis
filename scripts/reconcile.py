@@ -270,8 +270,8 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out, moved=None) -> dict:
 
     # ── 写 patch_out 目录 ─────────────────────────────────────
     os.makedirs(patch_out, exist_ok=True)
-    complete_dir = os.path.join(patch_out, "complete")
-    os.makedirs(complete_dir, exist_ok=True)
+    conf_dir_out = os.path.join(patch_out, "conf")
+    os.makedirs(conf_dir_out, exist_ok=True)
     written_patches: dict = {}
     total_bytes = 0
     for filename, diff_lines in per_file_diffs.items():
@@ -283,8 +283,8 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out, moved=None) -> dict:
             f"#   git apply -p1 {stem}.patch\n"
             f"#   # 或先干跑检查：\n"
             f"#   git apply -p1 --check {stem}.patch\n"
-            f"#   # 完整文件也在 complete/{filename}，可直接替换：\n"
-            f"#   cp complete/{filename} .github/config/blacklist_testccases/conf/{filename}\n"
+            f"#   # 完整文件也在 conf/{filename}，可直接替换：\n"
+            f"#   cp conf/{filename} .github/config/blacklist_testccases/conf/{filename}\n"
             f"#   # 应用后提交：\n"
             f"#   git add .github/config/blacklist_testccases/conf/{filename} && git commit -m \"chore(blacklist): reconcile update for {filename}\"\n"
             f"#\n"
@@ -298,7 +298,7 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out, moved=None) -> dict:
         written_patches[filename] = patch_path
         total_bytes += len(text)
 
-        # 2. 额外产出 complete/ 目录下的完整 conf 文件
+        # 2. 额外产出 conf/ 目录下的完整 conf 文件
         #    重新 apply 一次拿 new（per_file_diffs 已经基于它算 diff 了）
         #    但我们需要重新 serialize——先快速重做一遍
         path = os.path.join(conf_dir, filename)
@@ -317,8 +317,8 @@ def build_blacklist_patch(add, remove, conf_dir, patch_out, moved=None) -> dict:
                 _apply_adds(data, filename, adds_by[filename])
             if filename in removes_by:
                 _apply_removes(data, filename, removes_by[filename])
-        complete_path = os.path.join(complete_dir, filename)
-        with open(complete_path, "w", encoding="utf-8", newline="") as f:
+        conf_path = os.path.join(conf_dir_out, filename)
+        with open(conf_path, "w", encoding="utf-8", newline="") as f:
             f.write(_serialize_conf(filename, data))
 
     # summary.json 方便上游看每个 patch 的体量
@@ -501,11 +501,11 @@ def _write_summary_md(add, remove, moved, pending, annotated, u_size, out_dir,
             "**应用方式**（在上游仓库执行，不在本仓库）：",
             "",
             "```bash",
-            "# 方式 A：直接用完整文件替换（推荐，制品里 out/patches/complete/ 有完整 conf）",
+            "# 方式 A：直接用完整文件替换（推荐，制品里 out/patches/conf/ 有完整 conf）",
             "git clone git@code.com:Ascend/pytorch.git",
             "cd pytorch && git checkout ci-test",
-            "# 从 artifact 下载 complete/ 目录，然后：",
-            "cp complete/*.json .github/config/blacklist_testccases/conf/",
+            "# 从 artifact 下载 conf/ 目录，然后：",
+            "cp conf/*.json .github/config/blacklist_testccases/conf/",
             "git diff .github/config/blacklist_testccases/conf/",
             "git add .github/config/blacklist_testccases/conf/",
             'git commit -m "chore(blacklist): reconcile run no.xxx"',

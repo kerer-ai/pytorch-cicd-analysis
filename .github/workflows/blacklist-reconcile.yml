@@ -187,16 +187,24 @@ jobs:
             --patch-out out/patches | tee reconcile.log
           cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload candidates artifact
+      - name: Upload diff artifact
         uses: actions/upload-artifact@v4
         with:
-          name: blacklist-reconcile-${{ steps.trigger.outputs.run_id }}
+          name: blacklist-reconcile-${{ steps.trigger.outputs.run_id }}-diff
           path: |
             out/candidates.json
             out/audit_preview.json
             out/summary.md
-            out/patches/
+            out/patches/*.patch
+            out/patches/summary.json
           if-no-files-found: error
+
+      - name: Upload conf artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: blacklist-reconcile-${{ steps.trigger.outputs.run_id }}-conf
+          path: out/patches/conf/
+          if-no-files-found: warn
 
       # 8. 手动触发且勾选 push_to_upstream 时，把完整 conf 推到 Ascend/pytorch ci-test
       #    默认不勾，避免 schedule 自动触发时直接改上游
@@ -206,9 +214,9 @@ jobs:
           UPSTREAM_PUSH_TOKEN: ${{ secrets.UPSTREAM_PUSH_TOKEN }}
         run: |
           set -euo pipefail
-          COMPLETE_DIR="out/patches/complete"
-          if [ ! -d "$COMPLETE_DIR" ] || [ -z "$(ls -A "$COMPLETE_DIR" 2>/dev/null)" ]; then
-            echo "complete/ 目录为空（无变更），跳过推送"
+          CONF_DIR="out/patches/conf"
+          if [ ! -d "$CONF_DIR" ] || [ -z "$(ls -A "$CONF_DIR" 2>/dev/null)" ]; then
+            echo "conf/ 目录为空（无变更），跳过推送"
             echo "- 上游 ci-test 无变更" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -219,8 +227,8 @@ jobs:
           fi
 
           echo "📤 准备推完整 conf 到 Ascend/pytorch ci-test ..."
-          echo "  complete/ 文件："
-          ls -la "$COMPLETE_DIR"
+          echo "  conf/ 文件："
+          ls -la "$CONF_DIR"
 
           UPSTREAM_URL="https://x-access-token:${UPSTREAM_PUSH_TOKEN}@github.com/${UPSTREAM_REPO}.git"
           CONF_REL=".github/config/blacklist_testccases/conf"
@@ -237,7 +245,7 @@ jobs:
           TODAY=$(date -u +%Y-%m-%d)
           BACKUP_DIR="backup/conf/$TODAY"
           NEED_BACKUP=0
-          for f in "$COMPLETE_DIR"/*.json; do
+          for f in "$CONF_DIR"/*.json; do
             fname=$(basename "$f")
             backup_path="$BACKUP_DIR/$fname"
             # 用 git ls-tree 检查上游仓库里 backup 路径是否已存在
@@ -251,9 +259,9 @@ jobs:
             fi
           done
 
-          # 用 complete/ 的完整文件覆盖上游 conf 目录
+          # 用 conf/ 的完整文件覆盖上游 conf 目录
           mkdir -p "$CONF_REL"
-          cp "$COMPLETE_DIR"/*.json "$CONF_REL/"
+          cp "$CONF_DIR"/*.json "$CONF_REL/"
           echo "  已覆盖 $CONF_REL/ 下的 conf 文件"
 
           # 先 rebase 上游最新再 push（避免快照落后被拒）
