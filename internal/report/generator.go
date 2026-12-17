@@ -199,16 +199,6 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 	}
 
 	// ---- 汇总指标 ----
-	totalCases := len(in.Cases)
-
-	// RuntimeSkipped：用例 status == "skipped" 的（含黑名单跳过 + skipIf/Unless 等）
-	var runtimeSkipped int
-	for _, c := range in.Cases {
-		if c.Status == "skipped" {
-			runtimeSkipped++
-		}
-	}
-
 	var sndCases int
 	for _, fg := range sndFiles {
 		sndCases += len(fg.cases)
@@ -219,8 +209,7 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 	// （in.Skipped 来自 cases-shards/skipped_cases.json，不是本仓库输出的 disabled_testcases.json）
 	blacklistHit := len(in.Skipped)
 
-	// TotalCases：用例总量 = 执行总量 + 运行状态 skipped（覆盖 Cases 里全部 nodeid）
-	// 执行总量 = Cases 里 status != skipped 的（passed + failed + error，实际被 pytest 跑了的）
+	// 同时算执行总量 + 运行状态 skipped（一次遍历搞定）
 	var executionTotal, runtimeSkipped int
 	for _, c := range in.Cases {
 		if c.Status == "skipped" {
