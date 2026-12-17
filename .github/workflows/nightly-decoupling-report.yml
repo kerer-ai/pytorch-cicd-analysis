@@ -143,20 +143,27 @@ jobs:
           echo "- cases-shards: $(ls "collection/cases-shards" | wc -l) files" >> "$GITHUB_STEP_SUMMARY"
 
       # 拉上游黑名单 conf（Ascend/pytorch ci-test 分支），用于统计黑名单总规模
+      # 失败不阻塞后续——generator 会用 blacklist_total=0 降级，报告里也会显式提示
       - name: Fetch upstream blacklist conf
         if: steps.find-run.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+        continue-on-error: true
         run: |
           set -euo pipefail
           mkdir -p upstream_conf
           CONF_PATH=".github/config/blacklist_testccases/conf"
-          # 4 个 conf 文件（running_skiped_testcases.json 结构不同，不算 nodeid 总数）
+          FETCHED=0
           for fname in dtype_unsupported_testcases.json hardware_unsupported_testcases.json temporary_skiped_grouped.json platform_passed_diff.json; do
-            gh api "repos/$UPSTREAM_REPO/contents/$CONF_PATH/$fname?ref=ci-test" \
-              | jq -r '.content' | base64 -d > "upstream_conf/$fname"
-            echo "- fetched $fname ($(wc -c < upstream_conf/$fname) bytes)" >> "$GITHUB_STEP_SUMMARY"
+            if gh api "repos/$UPSTREAM_REPO/contents/$CONF_PATH/$fname?ref=ci-test" \
+                | jq -r '.content' | base64 -d > "upstream_conf/$fname" 2>/dev/null; then
+              echo "- fetched $fname ($(wc -c < upstream_conf/$fname) bytes)" >> "$GITHUB_STEP_SUMMARY"
+              FETCHED=$((FETCHED+1))
+            else
+              echo "::warning::failed to fetch $fname"
+            fi
           done
+          echo "fetched_count=$FETCHED" >> "$GITHUB_OUTPUT"
 
       - name: Generate decoupling report
         if: steps.find-run.outputs.skip != 'true'
