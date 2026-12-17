@@ -206,20 +206,29 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 	}
 
 	// ---- 汇总指标（层级分解）----
-	// BlacklistTotal：上游黑名单 conf 4 个 JSON 的 nodeid 总数（38,987）
-	// 从 UpstreamConfDir 里读取并累加
+	// BlacklistTotal：上游黑名单 conf 4 个 JSON 的 nodeid 总数
 	var blacklistTotal int
+	var blacklistNodeIDs map[string]struct{} // 黑名单 nodeid 集合，用于和 Cases 去重
 	if in.UpstreamConfDir != "" {
-		blacklistTotal = countUpstreamConfNodeids(in.UpstreamConfDir)
+		blacklistTotal, blacklistNodeIDs = countUpstreamConfNodeidsWithSet(in.UpstreamConfDir)
+	} else {
+		blacklistNodeIDs = map[string]struct{}{}
 	}
 
-	// BlacklistHit：本次 nightly run 里实际命中黑名单的 nodeid（Skipped 子集）
+	// BlacklistHit：本次 nightly run 里实际命中黑名单的 nodeid
 	blacklistHit := len(in.Skipped)
 
-	// TotalCases = pytest 执行的 Cases + 黑名单总规模
-	// （上游可能用 -k not disabled 把黑名单 nodeid 从 pytest 执行列表排除，
-	//   所以 Cases 里不含完整黑名单，需要加 BlacklistTotal）
-	totalCases := len(in.Cases) + blacklistTotal
+	// TotalCases = Cases ∪ Blacklist 的并集（去重）
+	// 上游可能用 -k not disabled 把部分黑名单 nodeid 从 pytest 列表排除，
+	// 但也可能有漏网的——所以用并集而非简单相加
+	caseSet := map[string]struct{}{}
+	for _, c := range in.Cases {
+		caseSet[c.NodeID] = struct{}{}
+	}
+	for nid := range blacklistNodeIDs {
+		caseSet[nid] = struct{}{}
+	}
+	totalCases := len(caseSet)
 
 	// ShouldNotDo 文件的用例数
 	var sndCases int
@@ -289,32 +298,33 @@ type upstreamConfEntry struct {
 	NodeIDs map[string]any           `json:"nodeids"`
 }
 
-// countUpstreamConfNodeids 从上游 conf 目录读取 4 个 JSON 文件，累加 nodeid 总数。
-// dtype_unsupported / hardware_unsupported / temporary_skiped_grouped / platform_passed_diff
-// running_skiped_testcases.json 结构不同（不是 entry 数组），不算。
-func countUpstreamConfNodeids(dir string) int {
+// countUpstreamConfNodeidsWithSet 从上游 conf 目录读取 4 个 JSON 文件，
+// 返回 (nodeid 总数, nodeid 集合)。
+func countUpstreamConfNodeidsWithSet(dir string) (int, map[string]struct{}) {
 	files := []string{
 		"dtype_unsupported_testcases.json",
 		"hardware_unsupported_testcases.json",
 		"temporary_skiped_grouped.json",
 		"platform_passed_diff.json",
 	}
-	var total int
+	set := map[string]struct{}{}
 	for _, fname := range files {
 		path := filepath.Join(dir, fname)
 		data, err := os.ReadFile(path)
 		if err != nil {
-			continue // 文件不存在就跳过（上游可能还没这个 conf）
+			continue
 		}
 		var entries []upstreamConfEntry
 		if err := json.Unmarshal(data, &entries); err != nil {
-			continue // 解析失败跳过
+			continue
 		}
 		for _, e := range entries {
-			total += len(e.NodeIDs)
+			for nid := range e.NodeIDs {
+				set[nid] = struct{}{}
+			}
 		}
 	}
-	return total
+	return len(set), set
 }
 
 // buildOrderedFiles 按入参顺序（插入序）对文件首现分组，保持文件内用例顺序。
