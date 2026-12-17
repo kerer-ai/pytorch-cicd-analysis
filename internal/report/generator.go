@@ -54,6 +54,13 @@ type ReportResult struct {
 	ZipPath   string
 	FileCount int
 	TotalSize int64
+	// 汇总指标（供 nightly workflow step summary 展示）
+	TotalCases    int // 用例总量（去重 nodeid 数）
+	TotalSkipped  int // 黑名单跳过用例总数（全部文件）
+	SndCases      int // ShouldNotDo 文件的用例数
+	SndSkipped    int // ShouldNotDo 文件的黑名单跳过数
+	BlacklistHit  int // disabled_testcases.json 的条目数（黑名单命中）
+	WatchCases    int // 剩余看护用例 = TotalCases - SndCases - SndSkipped
 }
 
 const (
@@ -190,10 +197,36 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 		return nil, fmt.Errorf("zip: %w", err)
 	}
 
+	// ---- 汇总指标 ----
+	totalCases := len(in.Cases)
+	totalSkipped := len(in.Skipped)
+	var sndCases int
+	for _, fg := range sndFiles {
+		sndCases += len(fg.cases)
+	}
+	sndSkipped := len(sndSkipped)
+
+	// BlacklistHit：disabled_testcases.json 条目数
+	var blacklistHit int
+	if data, rerr := os.ReadFile(f6); rerr == nil {
+		var arr []any
+		if jerr := json.Unmarshal(data, &arr); jerr == nil {
+			blacklistHit = len(arr)
+		}
+	}
+
+	watchCases := totalCases - sndCases - sndSkipped
+
 	return &ReportResult{
-		ZipPath:   zipPath,
-		FileCount: len(outputFiles),
-		TotalSize: totalSize,
+		ZipPath:      zipPath,
+		FileCount:    len(outputFiles),
+		TotalSize:    totalSize,
+		TotalCases:   totalCases,
+		TotalSkipped: totalSkipped,
+		SndCases:     sndCases,
+		SndSkipped:   sndSkipped,
+		BlacklistHit: blacklistHit,
+		WatchCases:   watchCases,
 	}, nil
 }
 

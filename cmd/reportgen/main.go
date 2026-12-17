@@ -74,8 +74,10 @@ func main() {
 		fatal(fmt.Errorf("generate reports: %w", err))
 	}
 
-	fmt.Printf("run_id=%d\ncases=%d\nfiles=%d\nskipped=%d\nzip=%s\nsize=%d\n",
-		*runID, len(in.Cases), result.FileCount, len(in.Skipped), result.ZipPath, result.TotalSize)
+	fmt.Printf("run_id=%d\ncases=%d\nfiles=%d\nskipped=%d\nshould_not_do=%d\nshould_not_do_skipped=%d\nblacklist_hit=%d\nwatch_cases=%d\nzip=%s\nsize=%d\n",
+		*runID, len(in.Cases), result.FileCount, len(in.Skipped),
+		result.SndCases, result.SndSkipped, result.BlacklistHit, result.WatchCases,
+		result.ZipPath, result.TotalSize)
 }
 
 func fatal(err error) {
