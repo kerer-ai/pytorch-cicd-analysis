@@ -55,12 +55,12 @@ type ReportResult struct {
 	FileCount int
 	TotalSize int64
 	// 汇总指标（供 nightly workflow step summary 展示）
-	TotalCases    int // 用例总量（去重 nodeid 数）
-	TotalSkipped  int // 黑名单跳过用例总数（全部文件）
-	SndCases      int // ShouldNotDo 文件的用例数
-	SndSkipped    int // ShouldNotDo 文件的黑名单跳过数
-	BlacklistHit  int // disabled_testcases.json 的条目数（黑名单命中）
-	WatchCases    int // 剩余看护用例 = TotalCases - SndCases - SndSkipped
+	TotalCases     int // 用例总量（去重 nodeid 数）
+	RuntimeSkipped int // 运行状态 skipped 的用例数（含黑名单跳过 + skipIf/Unless 等，覆盖所有文件）
+	SndCases       int // ShouldNotDo 文件的用例数（全部状态：passed/failed/skipped）
+	SndSkipped     int // ShouldNotDo 文件的黑名单跳过数
+	BlacklistHit   int // disabled_testcases.json 条目数（黑名单配置规模）
+	WatchCases     int // 剩余看护用例 = normalFiles 中 status != skipped 的
 }
 
 const (
@@ -199,7 +199,15 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 
 	// ---- 汇总指标 ----
 	totalCases := len(in.Cases)
-	totalSkipped := len(in.Skipped)
+
+	// RuntimeSkipped：用例 status == "skipped" 的（含黑名单跳过 + skipIf/Unless 等）
+	var runtimeSkipped int
+	for _, c := range in.Cases {
+		if c.Status == "skipped" {
+			runtimeSkipped++
+		}
+	}
+
 	var sndCases int
 	for _, fg := range sndFiles {
 		sndCases += len(fg.cases)
@@ -215,18 +223,27 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 		}
 	}
 
-	watchCases := totalCases - totalSkipped - sndCases
+	// WatchCases：normalFiles（非 ShouldNotDo）里 status != skipped 的
+	// 三个不看护来源互斥：ShouldNotDo 文件整体排除 + 运行状态 skipped 排除
+	var watchCases int
+	for _, fg := range normalFiles {
+		for _, c := range fg.cases {
+			if c.Status != "skipped" {
+				watchCases++
+			}
+		}
+	}
 
 	return &ReportResult{
-		ZipPath:      zipPath,
-		FileCount:    len(outputFiles),
-		TotalSize:    totalSize,
-		TotalCases:   totalCases,
-		TotalSkipped: totalSkipped,
-		SndCases:     sndCases,
-		SndSkipped:   sndSkipped,
-		BlacklistHit: blacklistHit,
-		WatchCases:   watchCases,
+		ZipPath:        zipPath,
+		FileCount:      len(outputFiles),
+		TotalSize:      totalSize,
+		TotalCases:     totalCases,
+		RuntimeSkipped: runtimeSkipped,
+		SndCases:       sndCases,
+		SndSkipped:     sndSkipped,
+		BlacklistHit:   blacklistHit,
+		WatchCases:     watchCases,
 	}, nil
 }
 
