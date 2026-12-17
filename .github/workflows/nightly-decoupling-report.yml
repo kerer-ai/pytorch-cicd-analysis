@@ -142,6 +142,22 @@ jobs:
           unzip -q -o "collection/cases-shards.zip" -d "collection/cases-shards"
           echo "- cases-shards: $(ls "collection/cases-shards" | wc -l) files" >> "$GITHUB_STEP_SUMMARY"
 
+      # 拉上游黑名单 conf（Ascend/pytorch ci-test 分支），用于统计黑名单总规模
+      - name: Fetch upstream blacklist conf
+        if: steps.find-run.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p upstream_conf
+          CONF_PATH=".github/config/blacklist_testccases/conf"
+          # 4 个 conf 文件（running_skiped_testcases.json 结构不同，不算 nodeid 总数）
+          for fname in dtype_unsupported_testcases.json hardware_unsupported_testcases.json temporary_skiped_grouped.json platform_passed_diff.json; do
+            gh api "repos/$UPSTREAM_REPO/contents/$CONF_PATH/$fname?ref=ci-test" \
+              --jq '.content' -r | base64 -d > "upstream_conf/$fname"
+            echo "- fetched $fname ($(wc -c < upstream_conf/$fname) bytes)" >> "$GITHUB_STEP_SUMMARY"
+          done
+
       - name: Generate decoupling report
         if: steps.find-run.outputs.skip != 'true'
         env:
@@ -151,15 +167,17 @@ jobs:
           go build -o reportgen ./cmd/reportgen
           ARGS=()
           if [ -d collection/cases-shards ]; then ARGS+=(-collect collection/cases-shards); fi
+          if [ -d upstream_conf ]; then ARGS+=(-upstream-conf-dir upstream_conf); fi
           ./reportgen -run-id "$RUN_ID" -artifact npu-full-test-summary.zip -out out "${ARGS[@]}" | tee reportgen.log
 
           # --- 汇总表格（从 reportgen.log 的 key=value 解析）---
           cases=$(grep '^cases=' reportgen.log | cut -d= -f2)
+          blacklist_total=$(grep '^blacklist_total=' reportgen.log | cut -d= -f2)
+          blacklist_hit=$(grep '^blacklist_hit=' reportgen.log | cut -d= -f2)
           runtime_skipped=$(grep '^runtime_skipped=' reportgen.log | cut -d= -f2)
           runtime_skipped_excl_snd=$(grep '^runtime_skipped_excl_snd=' reportgen.log | cut -d= -f2)
           snd=$(grep '^should_not_do=' reportgen.log | cut -d= -f2)
           snd_skip=$(grep '^should_not_do_skipped=' reportgen.log | cut -d= -f2)
-          blacklist=$(grep '^blacklist_hit=' reportgen.log | cut -d= -f2)
           watch=$(grep '^watch_cases=' reportgen.log | cut -d= -f2)
           watch_passed=$(grep '^watch_passed=' reportgen.log | cut -d= -f2)
           watch_failed=$(grep '^watch_failed=' reportgen.log | cut -d= -f2)
@@ -168,12 +186,13 @@ jobs:
             echo "### 解耦进展汇总"
             echo "| 指标 | 数量 | 说明 |"
             echo "|------|------|------|"
-            echo "| **用例总量** | **$cases** | cases-shards 全部 nodeid（含 skipped + ShouldNotDo + 黑名单） |"
-            echo "| └ Should Not Do | $snd | Priority=\"Should Not Do\" 文件全部用例（文件级排除，不看护） |"
-            echo "| └ 运行状态 skipped（排除 SND） | $runtime_skipped_excl_snd | 黑名单跳过 + skipIf/Unless（normalFiles 里） |"
-            echo "|   └ 其中黑名单命中 | $blacklist | 上游 skipped_cases.json 条目数 |"
-            echo "| └ 运行状态 skipped（全部） | $runtime_skipped | 含 ShouldNotDo 文件里的 skipped |"
-            echo "| ShouldNotDo 黑名单跳过 | $snd_skip | ShouldNotDo 文件里被黑名单跳过的 |"
+            echo "| **用例总量** | **$cases** | pytest Cases + 黑名单总规模 |"
+            echo "| └ 黑名单总规模 | $blacklist_total | 上游 conf 4 个 JSON 的 nodeid 总数（38,987） |"
+            echo "|   └ 本次命中 | $blacklist_hit | skipped_cases.json 条目数（Cases 里被排除的） |"
+            echo "| └ Should Not Do | $snd | Priority=\"Should Not Do\" 文件全部用例（文件级排除） |"
+            echo "| └ 运行状态 skipped（排除 SND） | $runtime_skipped_excl_snd | normalFiles 里 status==skipped |"
+            echo "| └ 运行状态 skipped（全部） | $runtime_skipped | 含 ShouldNotDo |"
+            echo "| ShouldNotDo 黑名单跳过 | $snd_skip | ShouldNotDo 里被黑名单跳过的 |"
             echo "| **剩余看护用例** | **$watch** | normalFiles 里 status != skipped 的 |"
             echo "| └ 看护成功（passed） | $watch_passed | 看护规模里 passed 的 |"
             echo "| └ 看护失败（failed/error） | $watch_failed | 看护规模里非 passed 的 |"
