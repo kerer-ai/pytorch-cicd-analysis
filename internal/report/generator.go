@@ -55,11 +55,12 @@ type ReportResult struct {
 	FileCount int
 	TotalSize int64
 	// 汇总指标（供 nightly workflow step summary 展示）
-	TotalCases     int // 用例总量（去重 nodeid 数）
-	RuntimeSkipped int // 运行状态 skipped 的用例数（含黑名单跳过 + skipIf/Unless 等，覆盖所有文件）
-	SndCases       int // ShouldNotDo 文件的用例数（全部状态：passed/failed/skipped）
+	TotalCases     int // 用例总量（len(in.Cases)，执行总量 + 运行状态 skipped）
+	ExecutionTotal int // 执行总量：status != skipped 的（passed + failed + error，实际被 pytest 跑了的）
+	RuntimeSkipped int // 运行状态 skipped 的用例数（含黑名单跳过 + skipIf/Unless，覆盖所有文件）
+	SndCases       int // ShouldNotDo 文件的用例数（全部状态）
 	SndSkipped     int // ShouldNotDo 文件的黑名单跳过数
-	BlacklistHit   int // disabled_testcases.json 条目数（黑名单配置规模）
+	BlacklistHit   int // 上游 skipped_cases.json 条目数（实际命中黑名单的 nodeid 数）
 	WatchCases     int // 剩余看护用例 = normalFiles 中 status != skipped 的
 }
 
@@ -214,17 +215,23 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 	}
 	sndSkippedCount := len(sndSkipped)
 
-	// BlacklistHit：disabled_testcases.json 条目数
-	var blacklistHit int
-	if data, rerr := os.ReadFile(f6); rerr == nil {
-		var arr []any
-		if jerr := json.Unmarshal(data, &arr); jerr == nil {
-			blacklistHit = len(arr)
+	// BlacklistHit：上游 skipped_cases.json 里实际命中黑名单的 nodeid 数
+	// （in.Skipped 来自 cases-shards/skipped_cases.json，不是本仓库输出的 disabled_testcases.json）
+	blacklistHit := len(in.Skipped)
+
+	// TotalCases：用例总量 = 执行总量 + 运行状态 skipped（覆盖 Cases 里全部 nodeid）
+	// 执行总量 = Cases 里 status != skipped 的（passed + failed + error，实际被 pytest 跑了的）
+	var executionTotal, runtimeSkipped int
+	for _, c := range in.Cases {
+		if c.Status == "skipped" {
+			runtimeSkipped++
+		} else {
+			executionTotal++
 		}
 	}
+	totalCases := executionTotal + runtimeSkipped // == len(in.Cases)，覆盖全部用例
 
-	// WatchCases：normalFiles（非 ShouldNotDo）里 status != skipped 的
-	// 三个不看护来源互斥：ShouldNotDo 文件整体排除 + 运行状态 skipped 排除
+	// WatchCases：normalFiles 里实际被执行的（不含 skipped，不含 ShouldNotDo）
 	var watchCases int
 	for _, fg := range normalFiles {
 		for _, c := range fg.cases {
@@ -239,6 +246,7 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 		FileCount:      len(outputFiles),
 		TotalSize:      totalSize,
 		TotalCases:     totalCases,
+		ExecutionTotal: executionTotal,
 		RuntimeSkipped: runtimeSkipped,
 		SndCases:       sndCases,
 		SndSkipped:     sndSkippedCount,

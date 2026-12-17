@@ -155,6 +155,7 @@ jobs:
 
           # --- 汇总表格（从 reportgen.log 的 key=value 解析）---
           cases=$(grep '^cases=' reportgen.log | cut -d= -f2)
+          execution=$(grep '^execution=' reportgen.log | cut -d= -f2)
           runtime_skipped=$(grep '^runtime_skipped=' reportgen.log | cut -d= -f2)
           snd=$(grep '^should_not_do=' reportgen.log | cut -d= -f2)
           snd_skip=$(grep '^should_not_do_skipped=' reportgen.log | cut -d= -f2)
@@ -165,12 +166,13 @@ jobs:
             echo "### 解耦进展汇总"
             echo "| 指标 | 数量 | 说明 |"
             echo "|------|------|------|"
-            echo "| 用例总量 | $cases | 本次 nightly 运行的全部用例（去重 nodeid） |"
-            echo "| 运行状态 skipped | $runtime_skipped | pytest 运行时 status=skipped 的用例（含黑名单跳过 + skipIf/Unless 等，覆盖全部文件） |"
+            echo "| 用例总量 | $cases | 执行总量 + 运行状态 skipped（覆盖 cases-shards 全部 nodeid） |"
+            echo "| 执行总量 | $execution | status != skipped 的（passed + failed + error，实际被 pytest 跑了的） |"
+            echo "| 运行状态 skipped | $runtime_skipped | pytest 运行时 status=skipped（含黑名单跳过 + skipIf/Unless） |"
             echo "| Should Not Do | $snd | Priority=\"Should Not Do\" 文件的用例数（全部状态，不纳入看护） |"
             echo "| Should Not Do 跳过 | $snd_skip | ShouldNotDo 文件中被黑名单跳过的用例 |"
-            echo "| 黑名单命中 | $blacklist | disabled_testcases.json 条目数（当前黑名单配置规模） |"
-            echo "| **剩余看护用例** | **$watch** | normalFiles 中 status != skipped 的，不看护的三类互斥：ShouldNotDo 文件整体 + 运行状态 skipped + 其他 |"
+            echo "| 黑名单命中 | $blacklist | 上游 skipped_cases.json 条目数（实际命中黑名单的 nodeid） |"
+            echo "| **剩余看护用例** | **$watch** | normalFiles 中 status != skipped 的，不看护的三类：ShouldNotDo 文件整体 + 运行状态 skipped |"
             echo ""
             echo "### Report stats"
             echo '```'
