@@ -34,17 +34,16 @@ import (
 
 func main() {
 	var (
-		runID          = flag.Int64("run-id", 0, "GitHub Actions run ID (required)")
-		zipPath        = flag.String("artifact", "", "path to npu-full-test-summary artifact zip (required)")
-		testReports    = flag.String("test-reports", "", "directory containing test-reports-*.zip (case details)")
-		collectDir     = flag.String("collect", "", "extracted directory of collection artifact (cases-shards)")
-		upstreamConfDir = flag.String("upstream-conf-dir", "", "directory with upstream blacklist conf JSON files (dtype/hw/temp/passed)")
-		outDir         = flag.String("out", "out", "output directory")
+		runID       = flag.Int64("run-id", 0, "GitHub Actions run ID (required)")
+		zipPath     = flag.String("artifact", "", "path to npu-full-test-summary artifact zip (required)")
+		testReports = flag.String("test-reports", "", "directory containing test-reports-*.zip (case details)")
+		collectDir  = flag.String("collect", "", "extracted directory of collection artifact (cases-shards)")
+		outDir      = flag.String("out", "out", "output directory")
 	)
 	flag.Parse()
 
 	if *runID <= 0 || *zipPath == "" {
-		fmt.Fprintln(os.Stderr, "usage: reportgen -run-id <id> -artifact <npu-full-test-summary.zip> [-test-reports dir] [-collect dir] [-upstream-conf-dir dir] [-out dir]")
+		fmt.Fprintln(os.Stderr, "usage: reportgen -run-id <id> -artifact <npu-full-test-summary.zip> [-test-reports dir] [-collect dir] [-out dir]")
 		os.Exit(2)
 	}
 
@@ -58,7 +57,7 @@ func main() {
 		fatal(fmt.Errorf("unzip artifact: %w", err))
 	}
 
-	in, err := buildInput(*runID, extractDir, *testReports, *collectDir, *upstreamConfDir)
+	in, err := buildInput(*runID, extractDir, *testReports, *collectDir)
 	if err != nil {
 		fatal(err)
 	}
@@ -75,8 +74,8 @@ func main() {
 		fatal(fmt.Errorf("generate reports: %w", err))
 	}
 
-	fmt.Printf("run_id=%d\ncases=%d\nblacklist_total=%d\nfiles=%d\nruntime_skipped=%d\nruntime_skipped_excl_snd=%d\nshould_not_do=%d\nshould_not_do_skipped=%d\nblacklist_hit=%d\nwatch_cases=%d\nwatch_passed=%d\nwatch_failed=%d\nzip=%s\nsize=%d\n",
-		*runID, result.TotalCases, result.BlacklistTotal, result.FileCount, result.RuntimeSkipped, result.RuntimeSkippedExclSnd,
+	fmt.Printf("run_id=%d\ncases=%d\nfiles=%d\nruntime_skipped=%d\nruntime_skipped_excl_snd=%d\nshould_not_do=%d\nshould_not_do_skipped=%d\nblacklist_hit=%d\nwatch_cases=%d\nwatch_passed=%d\nwatch_failed=%d\nzip=%s\nsize=%d\n",
+		*runID, result.TotalCases, result.FileCount, result.RuntimeSkipped, result.RuntimeSkippedExclSnd,
 		result.SndCases, result.SndSkipped, result.BlacklistHit, result.WatchCases,
 		result.WatchPassed, result.WatchFailed, result.ZipPath, result.TotalSize)
 }
@@ -91,7 +90,7 @@ func fatal(err error) {
 // 文件名字母序、无 nodeid 去重）；否则取 artifact zip 的 JSONL（旧式 DB 语义）。
 // FileResults/skipped 始终来自 artifact zip；precollect 来自采集目录（-collect），
 // 无采集数据时为空（预收集列为空）。
-func buildInput(runID int64, extractDir, testReportsDir, collectDir, upstreamConfDir string) (*report.Input, error) {
+func buildInput(runID int64, extractDir, testReportsDir, collectDir string) (*report.Input, error) {
 	// FileResults：artifact zip 的 by_file jsonl（v2）/ shard jsonl（v3），(file,type) 后到覆盖
 	fileResults, err := loadFileResults(extractDir)
 	if err != nil {
@@ -135,7 +134,6 @@ func buildInput(runID int64, extractDir, testReportsDir, collectDir, upstreamCon
 		FileResults:          fileResults,
 		Skipped:              skippedCases,
 		ComparisonPrecollect: comp,
-		UpstreamConfDir:      upstreamConfDir,
 	}, nil
 }
 

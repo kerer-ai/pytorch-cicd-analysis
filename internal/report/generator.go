@@ -36,10 +36,6 @@ type Input struct {
 	// ComparisonPrecollect 为文件级预收集对比数（公共/仅CPU/仅NPU），
 	// 来自采集制品 {分类}_cases_by_file.jsonl 动态统计。
 	ComparisonPrecollect map[string]models.FileComparisonCounts
-	// UpstreamConfDir 为上游黑名单 conf 目录（可选），
-	// 含 dtype_unsupported/hardware_unsupported/temporary_skiped_grouped/platform_passed_diff 4 个 JSON。
-	// 用于统计黑名单总规模（nodeid 总数），参与 TotalCases 计算。
-	UpstreamConfDir string
 }
 
 // reportContext 一次报告生成的分类上下文。fileMap/sheetMap 为有效映射
@@ -59,13 +55,12 @@ type ReportResult struct {
 	FileCount int
 	TotalSize int64
 	// 汇总指标（供 nightly workflow step summary 展示，层级分解）
-	TotalCases  int // 用例总量 = len(Cases) + BlacklistTotal
-	BlacklistTotal int // 黑名单总规模 = 上游 4 个 conf JSON 的 nodeid 总数（38,987）
-	BlacklistHit int // 本次命中 = len(in.Skipped)（skipped_cases.json，黑名单总规模的子集）
-	SndCases    int // ShouldNotDo 文件全部用例（文件级排除，不看护）
-	SndSkipped  int // ShouldNotDo 文件里被黑名单跳过的
-	RuntimeSkipped     int // 运行状态 skipped 全部（黑名单 + skipIf/Unless，含 ShouldNotDo 文件）
-	RuntimeSkippedExclSnd int // 运行状态 skipped 排除 ShouldNotDo 文件的
+	TotalCases   int // 用例总量 = pytest 实际执行 Cases + 黑名单本次命中
+	BlacklistHit int // 黑名单本次命中 = len(in.Skipped)（skipped_cases.json 条目数，即黑名单总规模）
+	SndCases     int // ShouldNotDo 文件全部用例（文件级排除，不看护）
+	SndSkipped   int // ShouldNotDo 文件里被黑名单跳过的
+	RuntimeSkipped         int // 运行状态 skipped 全部（黑名单 + skipIf/Unless，含 ShouldNotDo 文件）
+	RuntimeSkippedExclSnd  int // 运行状态 skipped 排除 ShouldNotDo 文件的
 	WatchCases  int // 剩余看护 = normalFiles 里 status != skipped 的
 	WatchPassed int // 看护成功 = WatchCases 里 status == "passed" 的
 	WatchFailed int // 看护失败 = WatchCases 里 status != "passed" 的（failed/error）
@@ -206,29 +201,11 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 	}
 
 	// ---- 汇总指标（层级分解）----
-	// BlacklistTotal：上游黑名单 conf 4 个 JSON 的 nodeid 总数
-	var blacklistTotal int
-	var blacklistNodeIDs map[string]struct{} // 黑名单 nodeid 集合，用于和 Cases 去重
-	if in.UpstreamConfDir != "" {
-		blacklistTotal, blacklistNodeIDs = countUpstreamConfNodeidsWithSet(in.UpstreamConfDir)
-	} else {
-		blacklistNodeIDs = map[string]struct{}{}
-	}
-
-	// BlacklistHit：本次 nightly run 里实际命中黑名单的 nodeid
 	blacklistHit := len(in.Skipped)
 
-	// TotalCases = Cases ∪ Blacklist 的并集（去重）
-	// 上游可能用 -k not disabled 把部分黑名单 nodeid 从 pytest 列表排除，
-	// 但也可能有漏网的——所以用并集而非简单相加
-	caseSet := map[string]struct{}{}
-	for _, c := range in.Cases {
-		caseSet[c.NodeID] = struct{}{}
-	}
-	for nid := range blacklistNodeIDs {
-		caseSet[nid] = struct{}{}
-	}
-	totalCases := len(caseSet)
+	// TotalCases = pytest 实际执行的 Cases + 黑名单本次命中
+	// 黑名单用例未被 pytest 执行（上游 -k not disabled 过滤），但属于用例总量
+	totalCases := len(in.Cases) + blacklistHit
 
 	// ShouldNotDo 文件的用例数
 	var sndCases int
@@ -289,42 +266,6 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 		WatchPassed:            watchPassed,
 		WatchFailed:            watchFailed,
 	}, nil
-}
-
-// upstreamConfEntry 上游黑名单 conf JSON 的单条 entry 结构（简化版，只取 nodeids）。
-type upstreamConfEntry struct {
-	Log     []string                 `json:"log"`
-	Category string                   `json:"category"`
-	NodeIDs map[string]any           `json:"nodeids"`
-}
-
-// countUpstreamConfNodeidsWithSet 从上游 conf 目录读取 4 个 JSON 文件，
-// 返回 (nodeid 总数, nodeid 集合)。
-func countUpstreamConfNodeidsWithSet(dir string) (int, map[string]struct{}) {
-	files := []string{
-		"dtype_unsupported_testcases.json",
-		"hardware_unsupported_testcases.json",
-		"temporary_skiped_grouped.json",
-		"platform_passed_diff.json",
-	}
-	set := map[string]struct{}{}
-	for _, fname := range files {
-		path := filepath.Join(dir, fname)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var entries []upstreamConfEntry
-		if err := json.Unmarshal(data, &entries); err != nil {
-			continue
-		}
-		for _, e := range entries {
-			for nid := range e.NodeIDs {
-				set[nid] = struct{}{}
-			}
-		}
-	}
-	return len(set), set
 }
 
 // buildOrderedFiles 按入参顺序（插入序）对文件首现分组，保持文件内用例顺序。

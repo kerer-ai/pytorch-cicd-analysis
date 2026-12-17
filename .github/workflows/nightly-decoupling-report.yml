@@ -142,28 +142,6 @@ jobs:
           unzip -q -o "collection/cases-shards.zip" -d "collection/cases-shards"
           echo "- cases-shards: $(ls "collection/cases-shards" | wc -l) files" >> "$GITHUB_STEP_SUMMARY"
 
-      # 拉上游黑名单 conf（Ascend/pytorch ci-test 分支），用于统计黑名单总规模
-      # 失败不阻塞后续——generator 会用 blacklist_total=0 降级
-      - name: Fetch upstream blacklist conf
-        if: steps.find-run.outputs.skip != 'true'
-        continue-on-error: true
-        run: |
-          set +e   # 不 fail-fast，逐文件尝试
-          mkdir -p upstream_conf
-          RAW_BASE="https://raw.githubusercontent.com/$UPSTREAM_REPO/ci-test/.github/config/blacklist_testccases/conf"
-          FETCHED=0
-          for fname in dtype_unsupported_testcases.json hardware_unsupported_testcases.json temporary_skiped_grouped.json platform_passed_diff.json; do
-            url="$RAW_BASE/$fname"
-            if curl -fsSL -o "upstream_conf/$fname" "$url"; then
-              sz=$(wc -c < "upstream_conf/$fname" | tr -d ' ')
-              echo "- fetched $fname ($sz bytes)" >> "$GITHUB_STEP_SUMMARY"
-              FETCHED=$((FETCHED+1))
-            else
-              echo "::warning::failed to fetch $fname from $url"
-            fi
-          done
-          echo "fetched_count=$FETCHED" >> "$GITHUB_OUTPUT"
-
       - name: Generate decoupling report
         if: steps.find-run.outputs.skip != 'true'
         env:
@@ -173,12 +151,10 @@ jobs:
           go build -o reportgen ./cmd/reportgen
           ARGS=()
           if [ -d collection/cases-shards ]; then ARGS+=(-collect collection/cases-shards); fi
-          if [ -d upstream_conf ]; then ARGS+=(-upstream-conf-dir upstream_conf); fi
           ./reportgen -run-id "$RUN_ID" -artifact npu-full-test-summary.zip -out out "${ARGS[@]}" | tee reportgen.log
 
           # --- 汇总表格（从 reportgen.log 的 key=value 解析）---
           cases=$(grep '^cases=' reportgen.log | cut -d= -f2)
-          blacklist_total=$(grep '^blacklist_total=' reportgen.log | cut -d= -f2)
           blacklist_hit=$(grep '^blacklist_hit=' reportgen.log | cut -d= -f2)
           runtime_skipped=$(grep '^runtime_skipped=' reportgen.log | cut -d= -f2)
           runtime_skipped_excl_snd=$(grep '^runtime_skipped_excl_snd=' reportgen.log | cut -d= -f2)
@@ -192,9 +168,8 @@ jobs:
             echo "### 解耦进展汇总"
             echo "| 指标 | 数量 | 说明 |"
             echo "|------|------|------|"
-            echo "| **用例总量** | **$cases** | pytest Cases + 黑名单总规模 |"
-            echo "| └ 黑名单总规模 | $blacklist_total | 上游 conf 4 个 JSON 的 nodeid 总数（38,987） |"
-            echo "|   └ 本次命中 | $blacklist_hit | skipped_cases.json 条目数（Cases 里被排除的） |"
+            echo "| **用例总量** | **$cases** | pytest Cases + 黑名单本次命中 |"
+            echo "| └ 黑名单本次命中 | $blacklist_hit | skipped_cases.json 条目数（黑名单总规模） |"
             echo "| └ Should Not Do | $snd | Priority=\"Should Not Do\" 文件全部用例（文件级排除） |"
             echo "| └ 运行状态 skipped（排除 SND） | $runtime_skipped_excl_snd | normalFiles 里 status==skipped |"
             echo "| └ 运行状态 skipped（全部） | $runtime_skipped | 含 ShouldNotDo |"
