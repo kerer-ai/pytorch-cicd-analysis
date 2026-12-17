@@ -256,7 +256,6 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 		FileCount:              len(outputFiles),
 		TotalSize:              totalSize,
 		TotalCases:             totalCases,
-		BlacklistTotal:         blacklistTotal,
 		BlacklistHit:           blacklistHit,
 		SndCases:               sndCases,
 		SndSkipped:             sndSkippedCount,
