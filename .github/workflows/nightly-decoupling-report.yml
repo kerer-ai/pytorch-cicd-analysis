@@ -154,7 +154,7 @@ jobs:
           # 4 个 conf 文件（running_skiped_testcases.json 结构不同，不算 nodeid 总数）
           for fname in dtype_unsupported_testcases.json hardware_unsupported_testcases.json temporary_skiped_grouped.json platform_passed_diff.json; do
             gh api "repos/$UPSTREAM_REPO/contents/$CONF_PATH/$fname?ref=ci-test" \
-              --jq '.content' -r | base64 -d > "upstream_conf/$fname"
+              --jq -r '.content' | base64 -d > "upstream_conf/$fname"
             echo "- fetched $fname ($(wc -c < upstream_conf/$fname) bytes)" >> "$GITHUB_STEP_SUMMARY"
           done
 
