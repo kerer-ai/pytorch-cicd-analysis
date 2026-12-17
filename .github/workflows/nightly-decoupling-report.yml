@@ -155,24 +155,28 @@ jobs:
 
           # --- 汇总表格（从 reportgen.log 的 key=value 解析）---
           cases=$(grep '^cases=' reportgen.log | cut -d= -f2)
-          execution=$(grep '^execution=' reportgen.log | cut -d= -f2)
           runtime_skipped=$(grep '^runtime_skipped=' reportgen.log | cut -d= -f2)
+          runtime_skipped_excl_snd=$(grep '^runtime_skipped_excl_snd=' reportgen.log | cut -d= -f2)
           snd=$(grep '^should_not_do=' reportgen.log | cut -d= -f2)
           snd_skip=$(grep '^should_not_do_skipped=' reportgen.log | cut -d= -f2)
           blacklist=$(grep '^blacklist_hit=' reportgen.log | cut -d= -f2)
           watch=$(grep '^watch_cases=' reportgen.log | cut -d= -f2)
+          watch_passed=$(grep '^watch_passed=' reportgen.log | cut -d= -f2)
+          watch_failed=$(grep '^watch_failed=' reportgen.log | cut -d= -f2)
 
           {
             echo "### 解耦进展汇总"
             echo "| 指标 | 数量 | 说明 |"
             echo "|------|------|------|"
-            echo "| 用例总量 | $cases | 执行总量 + 运行状态 skipped（覆盖 cases-shards 全部 nodeid） |"
-            echo "| 执行总量 | $execution | status != skipped 的（passed + failed + error，实际被 pytest 跑了的） |"
-            echo "| 运行状态 skipped | $runtime_skipped | pytest 运行时 status=skipped（含黑名单跳过 + skipIf/Unless） |"
-            echo "| Should Not Do | $snd | Priority=\"Should Not Do\" 文件的用例数（全部状态，不纳入看护） |"
-            echo "| Should Not Do 跳过 | $snd_skip | ShouldNotDo 文件中被黑名单跳过的用例 |"
-            echo "| 黑名单命中 | $blacklist | 上游 skipped_cases.json 条目数（实际命中黑名单的 nodeid） |"
-            echo "| **剩余看护用例** | **$watch** | normalFiles 中 status != skipped 的，不看护的三类：ShouldNotDo 文件整体 + 运行状态 skipped |"
+            echo "| **用例总量** | **$cases** | cases-shards 全部 nodeid（含 skipped + ShouldNotDo + 黑名单） |"
+            echo "| └ Should Not Do | $snd | Priority=\"Should Not Do\" 文件全部用例（文件级排除，不看护） |"
+            echo "| └ 运行状态 skipped（排除 SND） | $runtime_skipped_excl_snd | 黑名单跳过 + skipIf/Unless（normalFiles 里） |"
+            echo "|   └ 其中黑名单命中 | $blacklist | 上游 skipped_cases.json 条目数 |"
+            echo "| └ 运行状态 skipped（全部） | $runtime_skipped | 含 ShouldNotDo 文件里的 skipped |"
+            echo "| ShouldNotDo 黑名单跳过 | $snd_skip | ShouldNotDo 文件里被黑名单跳过的 |"
+            echo "| **剩余看护用例** | **$watch** | normalFiles 里 status != skipped 的 |"
+            echo "| └ 看护成功（passed） | $watch_passed | 看护规模里 passed 的 |"
+            echo "| └ 看护失败（failed/error） | $watch_failed | 看护规模里非 passed 的 |"
             echo ""
             echo "### Report stats"
             echo '```'

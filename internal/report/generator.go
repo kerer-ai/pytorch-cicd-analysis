@@ -54,14 +54,16 @@ type ReportResult struct {
 	ZipPath   string
 	FileCount int
 	TotalSize int64
-	// 汇总指标（供 nightly workflow step summary 展示）
-	TotalCases     int // 用例总量（len(in.Cases)，执行总量 + 运行状态 skipped）
-	ExecutionTotal int // 执行总量：status != skipped 的（passed + failed + error，实际被 pytest 跑了的）
-	RuntimeSkipped int // 运行状态 skipped 的用例数（含黑名单跳过 + skipIf/Unless，覆盖所有文件）
-	SndCases       int // ShouldNotDo 文件的用例数（全部状态）
-	SndSkipped     int // ShouldNotDo 文件的黑名单跳过数
-	BlacklistHit   int // 上游 skipped_cases.json 条目数（实际命中黑名单的 nodeid 数）
-	WatchCases     int // 剩余看护用例 = normalFiles 中 status != skipped 的
+	// 汇总指标（供 nightly workflow step summary 展示，层级分解）
+	TotalCases  int // 用例总量 = len(in.Cases) = 399,626（cases-shards 全部 nodeid，含 skipped + ShouldNotDo + 黑名单）
+	BlacklistHit int // 黑名单命中 = len(in.Skipped)（上游 skipped_cases.json，是 Skipped 的子集）
+	SndCases    int // ShouldNotDo 文件全部用例（文件级排除，不看护）
+	SndSkipped  int // ShouldNotDo 文件里被黑名单跳过的
+	RuntimeSkipped     int // 运行状态 skipped 全部（黑名单 + skipIf/Unless，含 ShouldNotDo 文件）
+	RuntimeSkippedExclSnd int // 运行状态 skipped 排除 ShouldNotDo 文件的（= RuntimeSkipped - SndSkipped - ShouldNotDo 里的非黑名单 skipped）
+	WatchCases  int // 剩余看护 = normalFiles 里 status != skipped 的
+	WatchPassed int // 看护成功 = WatchCases 里 status == "passed" 的
+	WatchFailed int // 看护失败 = WatchCases 里 status != "passed" 的（failed/error）
 }
 
 const (
@@ -198,49 +200,68 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 		return nil, fmt.Errorf("zip: %w", err)
 	}
 
-	// ---- 汇总指标 ----
+	// ---- 汇总指标（层级分解）----
+	totalCases := len(in.Cases) // 顶层总量 = cases-shards 全部 nodeid
+
+	blacklistHit := len(in.Skipped) // 上游 skipped_cases.json 条目数
+
+	// ShouldNotDo 文件的用例数
 	var sndCases int
 	for _, fg := range sndFiles {
 		sndCases += len(fg.cases)
 	}
 	sndSkippedCount := len(sndSkipped)
 
-	// BlacklistHit：上游 skipped_cases.json 里实际命中黑名单的 nodeid 数
-	// （in.Skipped 来自 cases-shards/skipped_cases.json，不是本仓库输出的 disabled_testcases.json）
-	blacklistHit := len(in.Skipped)
-
-	// 同时算执行总量 + 运行状态 skipped（一次遍历搞定）
-	var executionTotal, runtimeSkipped int
+	// RuntimeSkipped：Cases 里 status=="skipped" 的全部
+	var runtimeSkipped int
 	for _, c := range in.Cases {
 		if c.Status == "skipped" {
 			runtimeSkipped++
-		} else {
-			executionTotal++
 		}
 	}
-	totalCases := executionTotal + runtimeSkipped // == len(in.Cases)，覆盖全部用例
 
-	// WatchCases：normalFiles 里实际被执行的（不含 skipped，不含 ShouldNotDo）
-	var watchCases int
+	// RuntimeSkippedExclSnd：排除 ShouldNotDo 文件里的 skipped
+	// （不能简单 RuntimeSkipped - SndSkippedCount，因为 SndSkippedCount 只算黑名单跳过，
+	//   ShouldNotDo 文件里还有 skipIf/Unless 导致的 skipped）
+	var sndRuntimeSkipped int
+	for _, fg := range sndFiles {
+		for _, c := range fg.cases {
+			if c.Status == "skipped" {
+				sndRuntimeSkipped++
+			}
+		}
+	}
+	runtimeSkippedExclSnd := runtimeSkipped - sndRuntimeSkipped
+
+	// Watch：normalFiles 里 status != "skipped" 的，再拆 passed vs failed/error
+	var watchCases, watchPassed, watchFailed int
 	for _, fg := range normalFiles {
 		for _, c := range fg.cases {
-			if c.Status != "skipped" {
-				watchCases++
+			if c.Status == "skipped" {
+				continue
+			}
+			watchCases++
+			if c.Status == "passed" {
+				watchPassed++
+			} else {
+				watchFailed++
 			}
 		}
 	}
 
 	return &ReportResult{
-		ZipPath:        zipPath,
-		FileCount:      len(outputFiles),
-		TotalSize:      totalSize,
-		TotalCases:     totalCases,
-		ExecutionTotal: executionTotal,
-		RuntimeSkipped: runtimeSkipped,
-		SndCases:       sndCases,
-		SndSkipped:     sndSkippedCount,
-		BlacklistHit:   blacklistHit,
-		WatchCases:     watchCases,
+		ZipPath:                zipPath,
+		FileCount:              len(outputFiles),
+		TotalSize:              totalSize,
+		TotalCases:             totalCases,
+		BlacklistHit:           blacklistHit,
+		SndCases:               sndCases,
+		SndSkipped:             sndSkippedCount,
+		RuntimeSkipped:         runtimeSkipped,
+		RuntimeSkippedExclSnd:  runtimeSkippedExclSnd,
+		WatchCases:             watchCases,
+		WatchPassed:            watchPassed,
+		WatchFailed:            watchFailed,
 	}, nil
 }
 
