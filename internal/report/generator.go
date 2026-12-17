@@ -212,7 +212,7 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 	for _, fg := range sndFiles {
 		sndCases += len(fg.cases)
 	}
-	sndSkipped := len(sndSkipped)
+	sndSkippedCount := len(sndSkipped)
 
 	// BlacklistHit：disabled_testcases.json 条目数
 	var blacklistHit int
@@ -241,7 +241,7 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 		TotalCases:     totalCases,
 		RuntimeSkipped: runtimeSkipped,
 		SndCases:       sndCases,
-		SndSkipped:     sndSkipped,
+		SndSkipped:     sndSkippedCount,
 		BlacklistHit:   blacklistHit,
 		WatchCases:     watchCases,
 	}, nil
