@@ -201,9 +201,11 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 	}
 
 	// ---- 汇总指标（层级分解）----
-	totalCases := len(in.Cases) // 顶层总量 = cases-shards 全部 nodeid
-
-	blacklistHit := len(in.Skipped) // 上游 skipped_cases.json 条目数
+	// Cases 来自 cases-shards 的 _cases.json（pytest 实际执行的 nodeid，可能不含黑名单跳过）
+	// Skipped 来自 skipped_cases.json（黑名单命中的 nodeid，单独清单）
+	// TotalCases = 两者相加才是全部用例
+	blacklistHit := len(in.Skipped)
+	totalCases := len(in.Cases) + blacklistHit
 
 	// ShouldNotDo 文件的用例数
 	var sndCases int
