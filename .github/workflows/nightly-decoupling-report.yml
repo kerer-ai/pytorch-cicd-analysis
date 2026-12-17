@@ -171,7 +171,7 @@ jobs:
             echo "| Should Not Do | $snd | Priority=\"Should Not Do\" 文件的用例数（不纳入看护） |"
             echo "| Should Not Do 跳过 | $snd_skip | ShouldNotDo 文件中被黑名单跳过的用例 |"
             echo "| 黑名单命中 | $blacklist | disabled_testcases.json 条目数（当前黑名单配置规模） |"
-            echo "| **剩余看护用例** | **$watch** | $cases - $snd - $snd_skip，纳入看护的活跃用例规模 |"
+            echo "| **剩余看护用例** | **$watch** | $cases - $skipped - $snd（总量 - 黑名单跳过 - ShouldNotDo，纳入看护的活跃用例规模） |"
             echo ""
             echo "### Report stats"
             echo '```'

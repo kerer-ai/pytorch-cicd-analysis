@@ -215,7 +215,7 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 		}
 	}
 
-	watchCases := totalCases - sndCases - sndSkipped
+	watchCases := totalCases - totalSkipped - sndCases
 
 	return &ReportResult{
 		ZipPath:      zipPath,
