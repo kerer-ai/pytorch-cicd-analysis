@@ -397,6 +397,71 @@ func TestFailedWorkbookAllFailedSheet(t *testing.T) {
 	}
 }
 
+// TestFailedWorkbookAPIColumn APIMap 注入后 failed_testcases.xlsx 末列（P 列）为 api：
+// 表头恒有 api；命中映射的用例写值，未命中留空；分组 sheet 与 all_failed 一致。
+func TestFailedWorkbookAPIColumn(t *testing.T) {
+	in := testInput()
+	in.APIMap = map[string]string{
+		"test_mobile.py::TestMobile::test_m": "torch.nn.functional.conv2d",
+	}
+	workDir := generateForTest(t, in)
+	f, err := excelize.OpenFile(filepath.Join(workDir, "failed_testcases.xlsx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	rows, _ := f.GetRows("all_failed")
+	if len(rows) != 4 {
+		t.Fatalf("all_failed should have 3 data rows, got %d", len(rows)-1)
+	}
+	if got := rows[0][15]; got != "api" {
+		t.Errorf("all_failed P1 header = %q, want api", got)
+	}
+	apiByNode := map[string]string{}
+	for _, row := range rows[1:] {
+		api := ""
+		if len(row) >= 16 {
+			api = row[15]
+		}
+		apiByNode[row[3]] = api
+	}
+	if got := apiByNode["test_mobile.py::TestMobile::test_m"]; got != "torch.nn.functional.conv2d" {
+		t.Errorf("mapped case api = %q, want torch.nn.functional.conv2d", got)
+	}
+	for _, nodeid := range []string{"test_dropout.py::TestDropout::test_dropout_1d", "test_tensorexpr.py::TestTE::test_te"} {
+		if got := apiByNode[nodeid]; got != "" {
+			t.Errorf("unmapped case %s api = %q, want empty", nodeid, got)
+		}
+	}
+
+	// 分组 sheet（cls+spec 命名，mobile 落 Core+Mobile）表头同样带 api
+	groupRows, err := f.GetRows("Core+Mobile")
+	if err != nil {
+		t.Fatalf("Core+Mobile sheet: %v", err)
+	}
+	if got := groupRows[0][15]; got != "api" {
+		t.Errorf("Core+Mobile P1 header = %q, want api", got)
+	}
+
+	// 无映射时 api 列仍存在但全空
+	workDir2 := generateForTest(t, testInput())
+	f2, err := excelize.OpenFile(filepath.Join(workDir2, "failed_testcases.xlsx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f2.Close()
+	rows2, _ := f2.GetRows("all_failed")
+	if got := rows2[0][15]; got != "api" {
+		t.Errorf("no-map P1 header = %q, want api", got)
+	}
+	for _, row := range rows2[1:] {
+		if len(row) >= 16 && row[15] != "" {
+			t.Errorf("no-map row api should be empty, got %q", row[15])
+		}
+	}
+}
+
 func TestFailedGroupSheetNameWithSpecCount(t *testing.T) {
 	// 模板 B 值含全角计数（Python 不剥离），分组名 = cls+spec（含全角）
 	tmpl := `{"sheets": {"Core": {"cells": {
