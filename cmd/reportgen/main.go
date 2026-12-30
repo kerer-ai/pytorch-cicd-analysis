@@ -14,10 +14,13 @@
 // 可选输入：-collect 指向采集制品（cases-shards）解压目录，动态统计文件级预收集对比数
 // （公共/仅CPU/仅NPU，填充 all_files 的预收集-公共用例/预收集-仅CPU/预收集-仅NPU列）；
 // 未提供 -collect 或目录中无采集数据时，预收集列为空。
+// 可选输入：-api-map 指向 AI 提取产物 case_api.json（失败用例 nodeid -> 对应 API 的
+// JSON 对象），填充 failed_testcases.xlsx 末列 api；未提供时 api 列留空。
 package main
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -38,12 +41,13 @@ func main() {
 		zipPath     = flag.String("artifact", "", "path to npu-full-test-summary artifact zip (required)")
 		testReports = flag.String("test-reports", "", "directory containing test-reports-*.zip (case details)")
 		collectDir  = flag.String("collect", "", "extracted directory of collection artifact (cases-shards)")
+		apiMapPath  = flag.String("api-map", "", "path to case_api.json (nodeid -> api mapping, fills failed_testcases.xlsx api column)")
 		outDir      = flag.String("out", "out", "output directory")
 	)
 	flag.Parse()
 
 	if *runID <= 0 || *zipPath == "" {
-		fmt.Fprintln(os.Stderr, "usage: reportgen -run-id <id> -artifact <npu-full-test-summary.zip> [-test-reports dir] [-collect dir] [-out dir]")
+		fmt.Fprintln(os.Stderr, "usage: reportgen -run-id <id> -artifact <npu-full-test-summary.zip> [-test-reports dir] [-collect dir] [-api-map case_api.json] [-out dir]")
 		os.Exit(2)
 	}
 
@@ -60,6 +64,20 @@ func main() {
 	in, err := buildInput(*runID, extractDir, *testReports, *collectDir)
 	if err != nil {
 		fatal(err)
+	}
+
+	// 失败用例 api 映射（AI 提取产物）：显式传入时加载失败直接报错退出，
+	// 未传入则 api 列留空。
+	if *apiMapPath != "" {
+		data, err := os.ReadFile(*apiMapPath)
+		if err != nil {
+			fatal(fmt.Errorf("read api-map: %w", err))
+		}
+		apiMap := map[string]string{}
+		if err := json.Unmarshal(data, &apiMap); err != nil {
+			fatal(fmt.Errorf("parse api-map: %w", err))
+		}
+		in.APIMap = apiMap
 	}
 
 	// summary 模板：优先从 Google Sheets 实时下载；失败时回退到嵌入式模板（conf.FS）。

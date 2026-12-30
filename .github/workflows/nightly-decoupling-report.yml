@@ -31,7 +31,8 @@ env:
 jobs:
   report:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # AI api 提取步骤使整体耗时增加，预留缓冲
+    timeout-minutes: 60
     steps:
       # 查询近 24 小时内最近一次执行成功（success）的 nightly run；
       # workflow_dispatch 指定 run_id 时跳过发现，直接使用
@@ -142,6 +143,83 @@ jobs:
           unzip -q -o "collection/cases-shards.zip" -d "collection/cases-shards"
           echo "- cases-shards: $(ls "collection/cases-shards" | wc -l) files" >> "$GITHUB_STEP_SUMMARY"
 
+      # AI 提取失败用例 api（可选增强）：由 failed-case-api-extractor skill
+      # 产出 api-extract-out/case_api.json（nodeid -> api），reportgen 以
+      # -api-map 消费并填充 failed_testcases.xlsx 末列 api。
+      # 无 secret 或提取失败时降级：api 列留空，不阻断报告。
+      - name: Check opencode key
+        if: steps.find-run.outputs.skip != 'true'
+        id: opencode-key
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          if [ -n "${OPENCODE_API_KEY:-}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::OPENCODE_API_KEY not set; failed_testcases.xlsx api column will be empty."
+          fi
+
+      - name: Setup Node and install opencode
+        if: steps.opencode-key.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          # ubuntu-latest 自带 Node 20+，满足 opencode-ai 需求
+          node --version
+          npm install -g opencode-ai@latest
+          opencode --version
+
+      - name: AI extract failed-case APIs (opencode)
+        if: steps.opencode-key.outputs.available == 'true'
+        id: api-extract
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          RUN_ID: ${{ steps.find-run.outputs.run_id }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/api-extract" api-extract-out
+          unzip -q -o npu-full-test-summary.zip -d "$RUNNER_TEMP/api-extract/summary"
+          PROMPT_FILE="$RUNNER_TEMP/api-extract-prompt.md"
+          cat > "$PROMPT_FILE" <<EOF
+          @failed-case-api-extractor
+
+          请严格按照该技能定义的流程，为 Ascend/pytorch nightly 产物中的全部失败用例提取对应 API。
+
+          - 产物目录（已解压）：$RUNNER_TEMP/api-extract/summary（npu-full-test-summary 内容，含 *_cases_results_by_file.jsonl / shard_*_cases.jsonl）
+          - 运行信息：Ascend/pytorch run_id=$RUN_ID（阶段 1 用它查 head_sha，拉取测试源码必须基于该 commit）
+          - conf 名单（只读）：$GITHUB_WORKSPACE/conf/disabled_api_aten.json、$GITHUB_WORKSPACE/conf/disabled_ops.json
+          - 输出目录：$GITHUB_WORKSPACE/api-extract-out（写 case_api.json 与 api_extract_report.md）
+
+          ## 运行环境说明
+
+          1. 当前环境是 GitHub Actions ubuntu-latest runner。当前目录是分析工具仓库，除 api-extract-out 外不要修改仓库内任何文件。
+          2. 用例量为万级，必须全程用 Python 脚本批量处理，禁止逐条读入上下文分析。
+          3. 两个输出文件写入完成后即可结束任务，无需任何交互确认。
+          EOF
+          set +e
+          opencode run \
+            --agent build \
+            --model volc-ai-gateway/glm-5.3 \
+            --auto \
+            --title "failed-case-api-extract" \
+            "$(cat "$PROMPT_FILE")" \
+            2> >(tee api-extract-out/opencode-stderr.log >&2) \
+            | tee api-extract-out/opencode-output.log
+          OC_EXIT="${PIPESTATUS[0]}"
+          set -e
+          if [ "$OC_EXIT" -ne 0 ]; then
+            echo "::warning::opencode api extraction exited $OC_EXIT; api column will be empty."
+            exit "$OC_EXIT"
+          fi
+          if [ ! -s api-extract-out/case_api.json ]; then
+            echo "::warning::case_api.json not produced; api column will be empty."
+            exit 1
+          fi
+          python3 -m json.tool api-extract-out/case_api.json > /dev/null
+          echo "- case_api.json entries: $(python3 -c 'import json; print(len(json.load(open("api-extract-out/case_api.json"))))')" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Generate decoupling report
         if: steps.find-run.outputs.skip != 'true'
         env:
@@ -151,6 +229,7 @@ jobs:
           go build -o reportgen ./cmd/reportgen
           ARGS=()
           if [ -d collection/cases-shards ]; then ARGS+=(-collect collection/cases-shards); fi
+          if [ -s api-extract-out/case_api.json ]; then ARGS+=(-api-map api-extract-out/case_api.json); fi
           ./reportgen -run-id "$RUN_ID" -artifact npu-full-test-summary.zip -out out "${ARGS[@]}" | tee reportgen.log
 
           # --- 汇总表格（从 reportgen.log 的 key=value 解析）---
@@ -191,6 +270,7 @@ jobs:
           name: nightly-decoupling-report-${{ steps.find-run.outputs.run_id }}
           path: |
             out/**/*
+            api-extract-out/**/*
             !out/**/report.zip
           retention-days: 90
           if-no-files-found: error

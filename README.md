@@ -11,6 +11,15 @@ Ascend/pytorch CI 分析工具集（Go 报告生成器 + GitHub Actions 工作�
 | `trigger-ascend-nightly-*` | 定时触发上游 Ascend/pytorch nightly |
 | `monitor-trigger-pr-ci` | 监控上游 PR CI 失败风暴并熔断 |
 
+### Nightly 解耦报告的 api 列
+
+`failed_testcases.xlsx` 末列（第 16 列）为 `api`：失败用例对应的 API
+（如 `torch.nn.functional.conv2d`、OpInfo op 名 `index_add`、`aclnnXxx`）。
+由 `failed-case-api-extractor` 技能（opencode + GLM-5.3，复用
+`OPENCODE_API_KEY`）在生成报告前批量提取，产出 `api-extract-out/case_api.json`
+（nodeid → api 映射），reportgen 以 `-api-map` 消费。未配置 secret 或提取
+失败时降级：api 列留空，不阻断报告。
+
 ## AI 流水线失败分析（ai-analyze-pipeline-failure）
 
 输入一条失败的 Ascend/pytorch GitHub Actions 流水线（如

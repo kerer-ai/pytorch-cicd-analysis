@@ -36,6 +36,9 @@ type Input struct {
 	// ComparisonPrecollect 为文件级预收集对比数（公共/仅CPU/仅NPU），
 	// 来自采集制品 {分类}_cases_by_file.jsonl 动态统计。
 	ComparisonPrecollect map[string]models.FileComparisonCounts
+	// APIMap 为失败用例 nodeid -> 对应 API 的映射（AI 提取产物 case_api.json）。
+	// 为 nil 或缺少该 nodeid 时 api 列留空。
+	APIMap map[string]string
 }
 
 // reportContext 一次报告生成的分类上下文。fileMap/sheetMap 为有效映射
@@ -44,10 +47,11 @@ type Input struct {
 type reportContext struct {
 	fileMap                FileMap
 	sheetMap               map[string]string
-	comparisonPrecollect map[string]models.FileComparisonCounts
+	comparisonPrecollect   map[string]models.FileComparisonCounts
 	apiATen                []string
 	ops                    []string
 	unsupported            *UnsupportedConfig
+	apiMap                 map[string]string
 }
 
 type ReportResult struct {
@@ -145,6 +149,7 @@ func GenerateReports(in Input, outDir string, confFS fs.FS) (*ReportResult, erro
 		apiATen:                apiATen,
 		ops:                    ops,
 		unsupported:            unsupportedCfg,
+		apiMap:                 in.APIMap,
 	}
 
 	orderedFiles := buildOrderedFiles(in.Cases)
@@ -640,12 +645,13 @@ func writeFailedTestcases(path string, orderedFiles []fileGroup, ctx *reportCont
 	f := excelize.NewFile()
 	styles := newReportStyles(f)
 
-	// 15 列，对齐 /tmp/20260909 classify_failed.py FAILED_COLUMNS
-	headers := []string{"Classification", "Specialization", "File", "nodeid", "执行结果", "报错日志", "失败大类", "分类依据", "可能是CANN问题", "是否转CANN", "是否屏蔽", "屏蔽原因", "跟踪链接", "是否可修复", "备注"}
-	widths := []float64{20, 25, 55, 90, 14, 80, 22, 50, 16, 14, 14, 20, 30, 14, 30}
+	// 16 列：对齐 /tmp/20260909 classify_failed.py FAILED_COLUMNS（15 列）+ 末列 api
+	// （失败用例对应 API，来自 APIMap，AI 提取产物；无映射时留空）
+	headers := []string{"Classification", "Specialization", "File", "nodeid", "执行结果", "报错日志", "失败大类", "分类依据", "可能是CANN问题", "是否转CANN", "是否屏蔽", "屏蔽原因", "跟踪链接", "是否可修复", "备注", "api"}
+	widths := []float64{20, 25, 55, 90, 14, 80, 22, 50, 16, 14, 14, 20, 30, 14, 30, 28}
 
 	type rec struct {
-		classification, specialization, file, nodeid, status, message, category, evidence, rootCause string
+		classification, specialization, file, nodeid, status, message, category, evidence, rootCause, api string
 	}
 
 	var allRecords []rec
@@ -661,9 +667,10 @@ func writeFailedTestcases(path string, orderedFiles []fileGroup, ctx *reportCont
 			if unsupported == "是" {
 				continue
 			}
+			api := ctx.apiMap[tc.NodeID]
 			// nodeid 命中 CUDA 专属文件 → 直接归类「CUDA专属」（优先于日志匹配）
 			if strings.Contains(tc.NodeID, "test/distributed/rpc/cuda/test_tensorpipe_agent.py") {
-				r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, "CUDA专属", "test/distributed/rpc/cuda/test_tensorpipe_agent.py", ""}
+				r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, "CUDA专属", "test/distributed/rpc/cuda/test_tensorpipe_agent.py", "", api}
 				allRecords = append(allRecords, r)
 				key := fc.Classification + "+" + fc.Specialization
 				grouped[key] = append(grouped[key], r)
@@ -671,7 +678,7 @@ func writeFailedTestcases(path string, orderedFiles []fileGroup, ctx *reportCont
 			}
 			// nodeid 命中滞后解耦文件 → 直接归类「滞后解耦文件」
 			if strings.Contains(tc.NodeID, "test/distributed/rpc/test_tensorpipe_agent.py") {
-				r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, "滞后解耦文件", "test/distributed/rpc/test_tensorpipe_agent.py", ""}
+				r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, "滞后解耦文件", "test/distributed/rpc/test_tensorpipe_agent.py", "", api}
 				allRecords = append(allRecords, r)
 				key := fc.Classification + "+" + fc.Specialization
 				grouped[key] = append(grouped[key], r)
@@ -681,8 +688,8 @@ func writeFailedTestcases(path string, orderedFiles []fileGroup, ctx *reportCont
 			// 「算子失败用例」sheet 写命中的 API/ATen 名，
 			// all_failed/分组 sheet 失败大类固定为「ATen未实现」。
 			if name := checkAPIATenInMessage(tc.Message, ctx.apiATen); name != "" {
-				opRecords = append(opRecords, rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, name, name, ""})
-				r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, "ATen未实现", name, ""}
+				opRecords = append(opRecords, rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, name, name, "", api})
+				r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, "ATen未实现", name, "", api}
 				allRecords = append(allRecords, r)
 				key := fc.Classification + "+" + fc.Specialization
 				grouped[key] = append(grouped[key], r)
@@ -692,8 +699,8 @@ func writeFailedTestcases(path string, orderedFiles []fileGroup, ctx *reportCont
 			// 「算子失败用例」sheet 的失败大类按算子名称分，
 			// all_failed/分组 sheet 的失败大类固定为「算子失败-SEG」。
 			if op := checkOpsInMessage(tc.Message, ctx.ops); op != "" {
-				opRecords = append(opRecords, rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, op, op, ""})
-				r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, "算子失败-SEG", op, ""}
+				opRecords = append(opRecords, rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, op, op, "", api})
+				r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, "算子失败-SEG", op, "", api}
 				allRecords = append(allRecords, r)
 				key := fc.Classification + "+" + fc.Specialization
 				grouped[key] = append(grouped[key], r)
@@ -703,7 +710,7 @@ func writeFailedTestcases(path string, orderedFiles []fileGroup, ctx *reportCont
 			// 超长消息已被单元格上限截断到 32767 字符——此处同样以截断后消息分类
 			category, evidence, rootCause := cat.Categorize(truncateCellString(tc.Message))
 			key := fc.Classification + "+" + fc.Specialization
-			r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, category, evidence, rootCause}
+			r := rec{fc.Classification, fc.Specialization, fg.path, tc.NodeID, tc.Status, tc.Message, category, evidence, rootCause, api}
 			allRecords = append(allRecords, r)
 			grouped[key] = append(grouped[key], r)
 		}
@@ -762,6 +769,10 @@ func writeFailedTestcases(path string, orderedFiles []fileGroup, ctx *reportCont
 			// O 列：备注（根因/处理建议，来自分类的 root_cause 字段）
 			setCellValueSkippingEmpty(f, sheet, cellName(14, row), r.rootCause)
 			f.SetCellStyle(sheet, cellName(14, row), cellName(14, row), styles.WrapLeft)
+
+			// P 列：api（失败用例对应 API，来自 APIMap，无映射留空）
+			setCellValueSkippingEmpty(f, sheet, cellName(15, row), r.api)
+			f.SetCellStyle(sheet, cellName(15, row), cellName(15, row), styles.WrapLeft)
 			row++
 		}
 		setGeneratedDimension(f, sheet, len(headers)-1, row-1)
